@@ -1,5 +1,5 @@
 //! A small local record of past readings, so the popup can draw a trend line.
-//! Stored in `~/.usage-tray/history.json` as `{ "<limit key>": [[time, pct], ...] }`.
+//! Stored in `~/.claude-usage-meter/history.json` as `{ "<limit key>": [[time, pct], ...] }`.
 
 use crate::usage::{self, Snapshot};
 use std::collections::BTreeMap;

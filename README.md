@@ -1,4 +1,4 @@
-# Usage Tray
+# Claude Usage Meter
 
 A small tray widget that shows how much of your Claude subscription limits you have used.
 
@@ -29,11 +29,13 @@ The installers are not code-signed yet, so Windows SmartScreen or macOS Gatekeep
 
 ## Setup
 
-1. Install and start Usage Tray.
+1. Install and start Claude Usage Meter.
 2. Click **Connect to Claude Code** in the window that opens.
 3. Send any message in Claude Code. Your numbers appear after the first reply.
 
 You need a Claude Pro, Max or Ultra subscription and Claude Code.
+
+Upgrading from version 0.1, when the app was called Usage Tray? Uninstall Usage Tray first, then install this and click **Connect to Claude Code** once. Your settings and history carry over.
 
 ## What you get
 
@@ -47,7 +49,7 @@ Numbers update whenever Claude Code gets a reply, so they are as fresh as your l
 
 - No login, no access to your Claude account or tokens.
 - The app makes no network requests. No telemetry, no auto-updater.
-- It stores only your usage percentages and reset times, in `~/.usage-tray/`.
+- It stores only your usage percentages and reset times, in `~/.claude-usage-meter/`.
 - Setup changes one entry (`statusLine`) in `~/.claude/settings.json` and keeps a backup. An existing status line keeps working. **Remove status line setup** in the tray menu undoes it.
 
 Found a security problem? See [SECURITY.md](SECURITY.md) for how to report it privately and how to verify a download.

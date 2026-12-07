@@ -58,7 +58,7 @@ jobs:
           mkdir dist
           # Only this app's installers: the bundle folder also holds build tools
           # (linuxdeploy) that must not be published.
-          find src-tauri/target/release/bundle -type f -name 'Usage Tray*' \
+          find src-tauri/target/release/bundle -type f -name 'Claude Usage Meter*' \
             \( -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
             -exec cp {} dist/ \;
           # GitHub replaces spaces in release file names with dots. Do it here so

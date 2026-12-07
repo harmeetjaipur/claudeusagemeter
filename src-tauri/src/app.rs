@@ -416,5 +416,5 @@ pub fn run() {
             _ => {}
         })
         .run(tauri::generate_context!())
-        .expect("failed to start Usage Tray");
+        .expect("failed to start Claude Usage Meter");
 }

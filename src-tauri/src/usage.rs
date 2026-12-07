@@ -20,9 +20,28 @@ pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// `~/.usage-tray`, the only directory this app writes to.
+/// `~/.claude-usage-meter`, the only directory this app writes to.
 pub fn data_dir() -> Option<PathBuf> {
-    home_dir().map(|h| h.join(".usage-tray"))
+    home_dir().map(|h| h.join(".claude-usage-meter"))
+}
+
+/// Version 0.1 was called Usage Tray and kept its data in `~/.usage-tray`.
+/// Carry that data over once so settings and history survive the rename.
+pub fn migrate_legacy_data() {
+    let (Some(home), Some(new_dir)) = (home_dir(), data_dir()) else { return };
+    let old_dir = home.join(".usage-tray");
+    if new_dir.exists() || !old_dir.is_dir() {
+        return;
+    }
+    if std::fs::rename(&old_dir, &new_dir).is_ok() {
+        return;
+    }
+    // The old app may still be running and holding its folder; copy instead.
+    if std::fs::create_dir_all(&new_dir).is_ok() {
+        for name in ["settings.json", "usage.json", "history.json"] {
+            let _ = std::fs::copy(old_dir.join(name), new_dir.join(name));
+        }
+    }
 }
 
 pub fn usage_file() -> Option<PathBuf> {

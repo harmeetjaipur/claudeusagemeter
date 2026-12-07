@@ -1,6 +1,6 @@
 [package]
-name = "usage-tray"
-version = "0.1.0"
+name = "claude-usage-meter"
+version = "0.2.0"
 description = "Unofficial tray widget showing Claude subscription usage"
 license = "MIT"
 edition = "2021"

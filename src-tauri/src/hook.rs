@@ -1,7 +1,7 @@
-//! Claude Code statusline hook (`usage-tray --hook`) and its installer.
+//! Claude Code statusline hook (`claude-usage-meter --hook`) and its installer.
 //!
 //! Claude Code runs the hook with a JSON document on stdin. We keep only the
-//! two rate-limit windows plus a timestamp, write them to `~/.usage-tray/usage.json`,
+//! two rate-limit windows plus a timestamp, write them to `~/.claude-usage-meter/usage.json`,
 //! and print a status line. Nothing else from the document is stored.
 
 use crate::usage::{self, Settings};
@@ -138,7 +138,9 @@ fn is_ours(command: &str) -> bool {
     let Some(program) = command.trim().strip_suffix(HOOK_FLAG) else { return false };
     let program = program.trim().trim_start_matches("& ").trim_matches(['"', '\'']);
     let file = program.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
-    file == "usage-tray" || file == "usage-tray.exe"
+    // "usage-tray" was this app's name in version 0.1; still recognised so an
+    // upgrade re-points the status line instead of wrapping the old program.
+    ["claude-usage-meter", "claude-usage-meter.exe", "usage-tray", "usage-tray.exe"].contains(&file.as_str())
 }
 
 /// Whether Claude Code will run status line commands through Git Bash (true)
@@ -170,8 +172,11 @@ fn git_bash_present() -> bool {
     false
 }
 
-/// Whether Claude Code's status line currently points at this app.
+/// Whether Claude Code's status line currently points at this very executable.
+/// A command left by an older or moved copy counts as not connected, so the
+/// user is offered the connect button and it gets re-pointed.
 pub fn is_installed() -> bool {
+    let Ok(expected) = our_command() else { return false };
     claude_settings_path()
         .ok()
         .and_then(|p| read_claude_settings(&p).ok())
@@ -179,7 +184,7 @@ pub fn is_installed() -> bool {
             doc.get("statusLine")
                 .and_then(|s| s.get("command"))
                 .and_then(Value::as_str)
-                .map(is_ours)
+                .map(|command| command == expected)
         })
         .unwrap_or(false)
 }
@@ -211,7 +216,7 @@ fn quote_command(exe: &str, shell: Shell) -> Result<String, String> {
         // Such folder names are rare, so refuse rather than risk mis-quoting.
         let path = exe.replace('\\', "/");
         if path.contains(['$', '`', '"']) {
-            return Err("Usage Tray is installed in a folder whose name contains $, ` or \". \
+            return Err("Claude Usage Meter is installed in a folder whose name contains $, ` or \". \
                         Move it to a plain folder and try again."
                 .into());
         }
@@ -226,7 +231,7 @@ fn quote_command(exe: &str, shell: Shell) -> Result<String, String> {
 
 fn write_claude_settings(path: &PathBuf, doc: &Value) -> Result<(), String> {
     // Keep one pristine copy of the user's file from before our first change.
-    let backup = path.with_extension("json.usage-tray-backup");
+    let backup = path.with_extension("json.claude-usage-meter-backup");
     if path.exists() && !backup.exists() {
         std::fs::copy(path, &backup).map_err(|e| format!("Could not back up settings: {e}"))?;
     }
@@ -281,7 +286,7 @@ pub fn uninstall() -> Result<String, String> {
 
     let current = root.get("statusLine").and_then(|s| s.get("command")).and_then(Value::as_str);
     if !current.map(is_ours).unwrap_or(false) {
-        return Ok("Claude Code is not using the Usage Tray status line; nothing changed.".into());
+        return Ok("Claude Code is not using the Claude Usage Meter status line; nothing changed.".into());
     }
 
     let mut settings = Settings::load();
@@ -338,24 +343,26 @@ mod tests {
 
     #[test]
     fn hook_command_is_quoted_safely() {
-        let bash = quote_command(r"C:\Users\A B\usage-tray.exe", Shell::GitBash).unwrap();
-        assert_eq!(bash, "\"C:/Users/A B/usage-tray.exe\" --hook");
-        let ps = quote_command(r"C:\Users\A B\usage-tray.exe", Shell::PowerShell).unwrap();
-        assert_eq!(ps, "& \"C:/Users/A B/usage-tray.exe\" --hook");
-        assert!(quote_command(r"C:\we$ird\usage-tray.exe", Shell::GitBash).is_err());
-        let posix = quote_command("/opt/it's $HOME/usage-tray", Shell::Posix).unwrap();
-        assert_eq!(posix, r"'/opt/it'\''s $HOME/usage-tray' --hook");
+        let bash = quote_command(r"C:\Users\A B\claude-usage-meter.exe", Shell::GitBash).unwrap();
+        assert_eq!(bash, "\"C:/Users/A B/claude-usage-meter.exe\" --hook");
+        let ps = quote_command(r"C:\Users\A B\claude-usage-meter.exe", Shell::PowerShell).unwrap();
+        assert_eq!(ps, "& \"C:/Users/A B/claude-usage-meter.exe\" --hook");
+        assert!(quote_command(r"C:\we$ird\claude-usage-meter.exe", Shell::GitBash).is_err());
+        let posix = quote_command("/opt/it's $HOME/claude-usage-meter", Shell::Posix).unwrap();
+        assert_eq!(posix, r"'/opt/it'\''s $HOME/claude-usage-meter' --hook");
         // Every form we write must be recognised as ours again.
         assert!(is_ours(&bash) && is_ours(&ps));
-        assert!(is_ours("'/opt/apps/usage-tray' --hook"));
+        assert!(is_ours("'/opt/apps/claude-usage-meter' --hook"));
     }
 
     #[test]
     fn recognises_only_own_command() {
-        assert!(is_ours("\"C:/Apps/usage-tray.exe\" --hook"));
+        assert!(is_ours("\"C:/Apps/claude-usage-meter.exe\" --hook"));
         assert!(!is_ours("powershell -File statusline.ps1"));
-        assert!(!is_ours("foo-usage-tray --hook"));
-        assert!(!is_ours("\"C:/Apps/usage-tray.exe\" --hook; rm -rf x"));
-        assert!(!is_ours("my-usage-tray-wrapper.sh --hook"));
+        assert!(!is_ours("foo-claude-usage-meter --hook"));
+        assert!(!is_ours("\"C:/Apps/claude-usage-meter.exe\" --hook; rm -rf x"));
+        assert!(!is_ours("my-claude-usage-meter-wrapper.sh --hook"));
+        // The 0.1 name is still ours, so an upgrade replaces it.
+        assert!(is_ours("\"C:/Apps/Usage Tray/usage-tray.exe\" --hook"));
     }
 }

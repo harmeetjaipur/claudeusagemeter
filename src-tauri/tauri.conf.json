@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Usage Tray",
-  "version": "0.1.0",
-  "identifier": "io.github.usagetray.app",
+  "productName": "Claude Usage Meter",
+  "version": "0.2.0",
+  "identifier": "io.github.harmeetjaipur.claudeusagemeter",
   "build": {
     "frontendDist": "../ui"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "popup",
-        "title": "Usage Tray",
+        "title": "Claude Usage Meter",
         "width": 320,
         "height": 300,
         "visible": false,
@@ -22,7 +22,7 @@
       },
       {
         "label": "mini",
-        "title": "Usage Tray mini",
+        "title": "Claude Usage Meter mini",
         "url": "mini.html",
         "width": 170,
         "height": 44,

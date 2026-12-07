@@ -21,6 +21,7 @@ fn report(result: Result<String, String>) -> ! {
 }
 
 fn main() {
+    usage::migrate_legacy_data();
     match std::env::args().nth(1).as_deref() {
         Some("--hook") => std::process::exit(hook::run()),
         Some("--install-hook") => report(hook::install()),

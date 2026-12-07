@@ -14,7 +14,7 @@ Only the latest release receives fixes.
 
 ## What matters most for this project
 
-Usage Tray is designed to make no network requests and never touch credentials. Reports of anything that breaks those promises are especially welcome, along with:
+Claude Usage Meter is designed to make no network requests and never touch credentials. Reports of anything that breaks those promises are especially welcome, along with:
 
 - ways the status line hook or its installer could run something the user did not intend
 - ways another local program or a crafted file could make the app misbehave
