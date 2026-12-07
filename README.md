@@ -5,13 +5,24 @@ A small tray widget that shows how much of your Claude subscription limits you h
 Unofficial. Not affiliated with or endorsed by Anthropic.
 
 <p>
-  <img src="docs/popup.png" width="320" alt="Details popup showing 38% of the 5-hour limit used, a pace marker, a projection, a 24-hour trend and the 7-day limit">
-  <img src="docs/popup-near-limit.png" width="320" alt="Details popup near the limit, in amber, warning that the limit will be reached before the window resets">
+  <img src="docs/popup.png" width="320" alt="Now tab showing 38% of the 5-hour limit used, a pace marker, a forecast, a trend chart and the 7-day limit">
+  <img src="docs/popup-near-limit.png" width="320" alt="Now tab near the limit, in amber, warning that the limit will be reached before the window resets">
 </p>
 
 The mini window stays on top of your other windows:
 
 <p><img src="docs/mini.png" width="170" alt="Mini window showing 5-hour and 7-day usage as two small bars"></p>
+
+The Week tab shows when you used Claude and where the weekly limit is heading. The Sessions tab, if you turn it on, shows each live session and what used your limit:
+
+<p>
+  <img src="docs/week.png" width="320" alt="Week tab with a heatmap of the hours Claude was used over seven days, the busiest hour, the 7-day limit and a daily budget">
+  <img src="docs/sessions.png" width="320" alt="Sessions tab listing three live sessions with their context fullness and cost, and usage shares by project and by model">
+</p>
+
+Everything is adjustable in the Settings tab:
+
+<p><img src="docs/settings.png" width="320" alt="Settings tab with switches for start on login, the mini window, notifications, thresholds, session details and a custom status line"></p>
 
 Screenshots use sample data.
 
@@ -22,7 +33,7 @@ Screenshots use sample data.
 | System | File to download |
 | --- | --- |
 | Windows | the file ending in `-setup.exe` |
-| macOS | the file ending in `.dmg` |
+| macOS | the `.dmg` file: `aarch64` for Apple silicon, `x64` for Intel |
 | Linux | the file ending in `.AppImage` or `.deb` |
 
 The installers are not code-signed yet, so Windows SmartScreen or macOS Gatekeeper will warn the first time you run one. Only Windows has been tested so far.
@@ -41,7 +52,13 @@ Upgrading from version 0.1, when the app was called Usage Tray? Uninstall Usage 
 
 - **Tray icon** with your 5-hour usage as a coloured number.
 - **Mini window**: a tiny always-on-top strip with each limit. Drag it anywhere; double-click it for details.
-- **Details popup** (click the tray icon): usage against how much of the window has passed, an estimate of whether you will hit the limit before it resets, a trend chart, and every other limit with its countdown.
+- **Details popup** (click the tray icon). Drag it by its header and resize it from its edges. It shows usage against how much of the window has passed, a forecast from your recent pace of whether you will hit the limit before it resets, a trend chart, and every other limit with its countdown.
+- **Notifications** when a limit passes a threshold, when you are on pace to run out soon, and when a busy window resets.
+- **Week view**: which hours you used Claude over the last 7 days, where the weekly limit is heading, and a daily budget to make it last.
+- **Sessions view** (off until you turn it on): how full each live session's context is, and which projects and models used your limit.
+- **Tell Claude when a limit is close** (optional): adds a short note to your prompt near a limit so Claude can plan around it.
+- **Settings**: start on login, thresholds, which notifications you get, your own status line text.
+- **For scripts**: `--json` and `--check` commands and plain JSON files. See [docs/DATA.md](docs/DATA.md).
 
 Numbers update whenever Claude Code gets a reply, so they are as fresh as your last Claude Code activity.
 
@@ -50,7 +67,9 @@ Numbers update whenever Claude Code gets a reply, so they are as fresh as your l
 - No login, no access to your Claude account or tokens.
 - The app makes no network requests. No telemetry, no auto-updater.
 - It stores only your usage percentages and reset times, in `~/.claude-usage-meter/`.
-- Setup changes one entry (`statusLine`) in `~/.claude/settings.json` and keeps a backup. An existing status line keeps working. **Remove status line setup** in the tray menu undoes it.
+- If you turn on **Record session details**, it also stores each session's project folder name (not the path), model, context fullness and cost. Turning it off deletes them. It never reads your conversations.
+- Setup changes one entry (`statusLine`) in `~/.claude/settings.json` and keeps a backup. An existing status line keeps working. **Remove status line setup** in the tray menu undoes it. **Tell Claude when a limit is close** adds one more entry (a `UserPromptSubmit` hook) and removes it when switched off.
+- **Start when I log in** adds the app to your system's startup list (the registry Run key on Windows, a LaunchAgent on macOS, an autostart file on Linux).
 
 Found a security problem? See [SECURITY.md](SECURITY.md) for how to report it privately and how to verify a download.
 

@@ -16,6 +16,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest, ubuntu-22.04]
+        target: [""]
+        include:
+          # Intel Macs, cross-built on the Apple silicon runner.
+          - os: macos-latest
+            target: x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -34,7 +39,10 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential
 
       - name: Rust toolchain
-        run: rustup toolchain install stable --profile minimal && rustup default stable
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal && rustup default stable
+          if [ -n "${{ matrix.target }}" ]; then rustup target add "${{ matrix.target }}"; fi
 
       - name: Tests
         working-directory: src-tauri
@@ -50,15 +58,18 @@ jobs:
 
       - name: Build installers
         working-directory: src-tauri
-        run: cargo tauri build
+        shell: bash
+        run: |
+          if [ -n "${{ matrix.target }}" ]; then cargo tauri build --target "${{ matrix.target }}"; else cargo tauri build; fi
 
       - name: Collect installers
         shell: bash
         run: |
           mkdir dist
           # Only this app's installers: the bundle folder also holds build tools
-          # (linuxdeploy) that must not be published.
-          find src-tauri/target/release/bundle -type f -name 'Claude Usage Meter*' \
+          # (linuxdeploy) that must not be published. A build for a named target
+          # lands one folder deeper, hence the path match.
+          find src-tauri/target -type f -path '*/release/bundle/*' -name 'Claude Usage Meter*' \
             \( -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
             -exec cp {} dist/ \;
           # GitHub replaces spaces in release file names with dots. Do it here so
@@ -72,7 +83,7 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: installers-${{ runner.os }}
+          name: installers-${{ runner.os }}${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
 

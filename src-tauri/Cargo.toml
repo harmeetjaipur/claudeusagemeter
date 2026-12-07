@@ -1,6 +1,6 @@
 [package]
 name = "claude-usage-meter"
-version = "0.2.0"
+version = "0.3.0"
 description = "Unofficial tray widget showing Claude subscription usage"
 license = "MIT"
 edition = "2021"
@@ -10,6 +10,8 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-notification = "2"
+tauri-plugin-autostart = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 

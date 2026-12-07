@@ -98,9 +98,37 @@ pub fn render(text: &str, level: Level) -> Vec<u8> {
     px
 }
 
+/// A monochrome gauge (three rising bars) for the macOS menu bar, where icons
+/// are black-on-transparent "templates" that the system tints, and the figure
+/// is shown as text beside the icon.
+pub fn render_template() -> Vec<u8> {
+    let size = SIZE as i32;
+    let mut px = vec![0u8; (SIZE * SIZE * 4) as usize];
+    // (left edge, top edge) of each bar; all are 6 wide and end at y = 26.
+    for (left, top) in [(5, 18), (13, 12), (21, 6)] {
+        for y in top..26 {
+            for x in left..left + 6 {
+                if (0..size).contains(&x) && (0..size).contains(&y) {
+                    let i = ((y * size + x) * 4) as usize;
+                    px[i..i + 4].copy_from_slice(&[0, 0, 0, 255]);
+                }
+            }
+        }
+    }
+    px
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn template_icon_is_black_on_transparent() {
+        let px = render_template();
+        assert_eq!(px.len(), (SIZE * SIZE * 4) as usize);
+        assert!(px.chunks(4).all(|p| p == [0, 0, 0, 255] || p == [0, 0, 0, 0]));
+        assert!(px.chunks(4).any(|p| p[3] == 255));
+    }
 
     #[test]
     fn buffer_has_expected_size_and_text_pixels() {

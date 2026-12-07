@@ -5,7 +5,9 @@ const { listen } = window.__TAURI__.event;
 const CHART_SECONDS = 24 * 3600; // keep in step with history.rs
 const CHART_W = 300;
 const CHART_H = 44;
+const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 let snapshot = null;
+let view = "now";
 let lastHeight = 0;
 
 const $ = (id) => document.getElementById(id);
@@ -28,8 +30,12 @@ function el(tag, className, text) {
   return node;
 }
 
-function levelOf(pct, thresholds) {
-  return pct >= thresholds.crit ? "crit" : pct >= thresholds.warn ? "warn" : "ok";
+function thresholds() {
+  return (snapshot && snapshot.thresholds) || { warn: 70, crit: 90 };
+}
+
+function levelOf(pct, t = thresholds()) {
+  return pct >= t.crit ? "crit" : pct >= t.warn ? "warn" : "ok";
 }
 
 function resetText(limit, now) {
@@ -54,26 +60,23 @@ function renderTrack(track, limit, now) {
   if (elapsed !== null) track.querySelector(".pace").style.left = `${elapsed * 100}%`;
 }
 
-// A plain-language reading of usage against time. Straight-line estimate only.
+// A plain-language reading of the forecast worked out by the core.
 function verdictFor(limit, now) {
-  const elapsed = elapsedFraction(limit, now);
-  const used = limit.used_pct;
-  if (elapsed === null) return { text: "", hot: false };
-  if (used >= 100) return { text: `Limit reached. It ${resetText(limit, now)}.`, hot: true };
-  if (used < 0.5) return { text: "Nothing used in this window yet.", hot: false };
-  if (elapsed < 0.04) return { text: "This window has only just started.", hot: false };
-
+  if (limit.used_pct >= 100) return { text: `Limit reached. It ${resetText(limit, now)}.`, hot: true };
+  const f = limit.forecast;
+  if (!f) {
+    return { text: limit.used_pct < 0.5 ? "Nothing used in this window yet." : "", hot: false };
+  }
+  if (f.idle) return { text: `No recent use. Holding at ${Math.round(limit.used_pct)}%.`, hot: false };
+  const pace = f.basis === "recent" ? "At your recent pace" : "At this window's average pace";
   const left = limit.resets_at - now;
-  const elapsedSeconds = limit.window_secs * elapsed;
-  const secondsToLimit = ((100 - used) / used) * elapsedSeconds;
-  if (secondsToLimit < left) {
+  if (f.hits_before_reset && f.secs_to_limit !== null) {
     return {
-      text: `At this pace you reach the limit in ${formatDuration(secondsToLimit)}, ${formatDuration(left - secondsToLimit)} before it resets.`,
+      text: `${pace} you reach the limit in ${formatDuration(f.secs_to_limit)}, ${formatDuration(left - f.secs_to_limit)} before it resets.`,
       hot: true,
     };
   }
-  const projected = Math.round(used / elapsed);
-  return { text: `At this pace you finish the window at about ${projected}%.`, hot: false };
+  return { text: `${pace} you finish the window at about ${Math.round(f.projected_pct)}%.`, hot: false };
 }
 
 // Usage holds its value between readings, so the trend is drawn as steps.
@@ -114,7 +117,7 @@ function renderTrend(history, now) {
 }
 
 function createRow(key) {
-  const row = el("div", "row");
+  const row = el("div", "row-limit");
   row.dataset.key = key;
   const head = el("div", "row-head");
   head.append(el("span", "row-label"), el("span", "row-reset"), el("span", "row-pct"));
@@ -125,7 +128,7 @@ function createRow(key) {
 }
 
 // Rebuild rows only when the set of limits changes, so value changes animate.
-function renderOthers(limits, thresholds, now) {
+function renderOthers(limits, now) {
   const host = $("others");
   const wanted = limits.map((l) => l.key).join("|");
   if (host.dataset.keys !== wanted) {
@@ -134,7 +137,7 @@ function renderOthers(limits, thresholds, now) {
   }
   [...host.children].forEach((row, i) => {
     const limit = limits[i];
-    row.className = "row " + levelOf(limit.used_pct, thresholds);
+    row.className = "row-limit " + levelOf(limit.used_pct);
     row.querySelector(".row-label").textContent = limit.label;
     row.querySelector(".row-reset").textContent = resetText(limit, now);
     row.querySelector(".row-pct").textContent = `${Math.round(limit.used_pct)}%`;
@@ -155,12 +158,11 @@ function fitWindow() {
 }
 window.addEventListener("focus", fitWindow);
 
-function render() {
+function renderNow() {
   const root = $("root");
   const message = $("message");
   const s = snapshot;
   const now = Date.now() / 1000;
-  const thresholds = (s && s.thresholds) || { warn: 70, crit: 90 };
   const limits = (s && s.limits) || [];
   const empty = limits.length === 0;
 
@@ -169,10 +171,11 @@ function render() {
   if (empty) {
     const connected = s && s.hook_installed;
     root.className = "empty";
+    showView("now");
     $("hero-pct").textContent = "--";
     $("hero-label").textContent = "5-hour";
     $("hero-reset").textContent = "";
-    renderOthers([], thresholds, now);
+    renderOthers([], now);
     message.hidden = false;
     message.textContent =
       (s && s.error) ||
@@ -181,12 +184,11 @@ function render() {
         : "Connect once so Claude Code can share your usage with this widget.");
     $("age").textContent = connected ? "waiting" : "not connected";
     $("status").className = "status";
-    fitWindow();
     return;
   }
 
   const hero = limits[0];
-  root.className = levelOf(hero.used_pct, thresholds);
+  root.className = levelOf(hero.used_pct);
   $("hero-pct").textContent = Math.round(hero.used_pct);
   $("hero-label").textContent = hero.label;
   $("hero-reset").textContent = resetText(hero, now);
@@ -196,7 +198,7 @@ function render() {
   $("verdict").className = "verdict" + (verdict.hot ? " hot" : "");
 
   renderTrend(s.history, now);
-  renderOthers(limits.slice(1), thresholds, now);
+  renderOthers(limits.slice(1), now);
 
   message.hidden = !s.error;
   message.textContent = s.error || "";
@@ -204,8 +206,205 @@ function render() {
   const seconds = now - s.updated_at;
   $("age").textContent = seconds < 60 ? "just now" : `${formatDuration(seconds)} ago`;
   $("status").className = "status " + (s.stale ? "stale" : "live");
+}
+
+// ---- Week ----
+
+// Points of the 5-hour limit used in each local hour of the last 7 days.
+function hourlyUse(points, now) {
+  const today = new Date(now * 1000);
+  today.setHours(0, 0, 0, 0);
+  const firstDay = new Date(today);
+  firstDay.setDate(today.getDate() - 6);
+  const grid = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  for (let i = 1; i < points.length; i++) {
+    const used = points[i][1] - points[i - 1][1];
+    if (used <= 0) continue; // a drop is the window resetting, not use
+    const when = new Date(points[i][0] * 1000);
+    const day = Math.round((new Date(when).setHours(0, 0, 0, 0) - firstDay.getTime()) / 86400000);
+    if (day >= 0 && day < 7) grid[day][when.getHours()] += used;
+  }
+  return { grid, firstDay };
+}
+
+function fact(key, value, hot) {
+  const row = el("div", "fact");
+  row.append(el("span", "k", key), el("span", "v" + (hot ? " hot" : ""), value));
+  return row;
+}
+
+function formatWhen(epochSeconds) {
+  const d = new Date(epochSeconds * 1000);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return `${DAY_NAMES[d.getDay()]} ${time}`;
+}
+
+async function renderWeek() {
+  const data = await invoke("get_week");
+  const { grid, firstDay } = hourlyUse(data.points, data.now);
+  const max = Math.max(...grid.flat());
+  const heat = $("heat");
+  const rows = [];
+  grid.forEach((hours, i) => {
+    const day = new Date(firstDay);
+    day.setDate(firstDay.getDate() + i);
+    const cells = el("div", "cells");
+    hours.forEach((used, hour) => {
+      const cell = el("div", "cell" + (used > 0 ? " on" : ""));
+      if (used > 0) {
+        cell.style.opacity = (0.3 + 0.7 * (used / max)).toFixed(2);
+        cell.title = `${DAY_NAMES[day.getDay()]} ${hour}:00, ${used.toFixed(1)} points of the 5-hour limit`;
+      }
+      cells.append(cell);
+    });
+    rows.push(el("div", "day", i === 6 ? "Today" : DAY_NAMES[day.getDay()]), cells);
+  });
+  heat.replaceChildren(...rows);
+  $("week-empty").hidden = max > 0;
+
+  const facts = [];
+  if (max > 0) {
+    let best = { used: 0, day: 0, hour: 0 };
+    grid.forEach((hours, d) => hours.forEach((used, h) => used > best.used && (best = { used, day: d, hour: h })));
+    const day = new Date(firstDay);
+    day.setDate(firstDay.getDate() + best.day);
+    const hourLabel = new Date(2000, 0, 1, best.hour).toLocaleTimeString([], { hour: "numeric" });
+    facts.push(fact("Busiest hour", `${DAY_NAMES[day.getDay()]} around ${hourLabel}`));
+  }
+  const weekly = data.weekly;
+  if (weekly) {
+    facts.push(fact("7-day limit", `${Math.round(weekly.used_pct)}%, ${resetText(weekly, data.now)}`));
+    const left = weekly.resets_at ? weekly.resets_at - data.now : 0;
+    const f = weekly.forecast;
+    if (f && f.hits_before_reset && f.secs_to_limit !== null && weekly.used_pct < 100) {
+      facts.push(fact("At your recent pace", `runs out ${formatWhen(data.now + f.secs_to_limit)}`, true));
+    } else if (f && !f.idle) {
+      facts.push(fact("At your recent pace", `about ${Math.round(f.projected_pct)}% at reset`));
+    }
+    if (left > 3600 && weekly.used_pct < 100) {
+      const perDay = (100 - weekly.used_pct) / (left / 86400);
+      facts.push(fact("Budget to last the week", `${perDay >= 100 ? "no limit" : Math.round(perDay) + "% a day"}`));
+    }
+  }
+  $("week-facts").replaceChildren(...facts);
+}
+
+// ---- Sessions ----
+
+function item(name, sub, value, pct, level) {
+  const node = el("div", "item" + (level ? " " + level : ""));
+  const head = el("div", "item-head");
+  head.append(el("span", "item-name", name), el("span", "item-sub", sub), el("span", "item-val", value));
+  const track = el("div", "track");
+  const fill = el("div", "fill");
+  fill.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  track.append(fill);
+  node.append(head, track);
+  return node;
+}
+
+async function renderSessions() {
+  const data = await invoke("get_sessions");
+  $("sessions-off").hidden = data.enabled;
+  $("sessions-on").hidden = !data.enabled;
+  if (!data.enabled) return;
+
+  const list = data.sessions.map((s) => {
+    const context = s.context_pct === null ? null : Math.round(s.context_pct);
+    const parts = [s.model, `${formatDuration(data.now - s.updated_at)} ago`];
+    if (s.cost_usd !== null) parts.push(`$${s.cost_usd.toFixed(2)}`);
+    const level = context === null ? "" : context >= 90 ? "crit" : context >= 80 ? "warn" : "";
+    return item(s.project, parts.join(" · "), context === null ? "--" : `${context}%`, context || 0, level);
+  });
+  $("session-list").replaceChildren(
+    ...(list.length ? list : [el("p", "note", "No sessions in the last 12 hours.")])
+  );
+
+  const b = data.breakdown;
+  const rows = [];
+  if (b.by_project.length) {
+    rows.push(el("div", "subhead", "By project"));
+    b.by_project.forEach((r) => rows.push(item(r.name, "", `${Math.round(r.share)}%`, r.share)));
+    rows.push(el("div", "subhead", "By model"));
+    b.by_model.forEach((r) => rows.push(item(r.name, "", `${Math.round(r.share)}%`, r.share)));
+  } else {
+    rows.push(el("p", "note", "Fills in as you use Claude Code. Shares are of your 5-hour limit use."));
+  }
+  $("breakdown").replaceChildren(...rows);
+}
+
+$("sessions-enable").addEventListener("click", async () => {
+  const current = await invoke("get_settings");
+  await saveSettings({ ...current, session_details: true });
+  render();
+});
+
+// ---- Settings ----
+
+function fillSettings(values) {
+  document.querySelectorAll("#view-settings [data-key]").forEach((input) => {
+    const value = values[input.dataset.key];
+    if (input.type === "checkbox") input.checked = !!value;
+    else if (document.activeElement !== input) input.value = value;
+  });
+}
+
+function readSettings() {
+  const values = {};
+  document.querySelectorAll("#view-settings [data-key]").forEach((input) => {
+    values[input.dataset.key] =
+      input.type === "checkbox" ? input.checked : input.type === "number" ? Number(input.value) : input.value;
+  });
+  return values;
+}
+
+async function saveSettings(values) {
+  const error = $("settings-error");
+  try {
+    fillSettings(await invoke("save_settings", { view: values }));
+    error.hidden = true;
+  } catch (e) {
+    error.textContent = String(e);
+    error.hidden = false;
+    fillSettings(await invoke("get_settings"));
+  }
   fitWindow();
 }
+
+async function renderSettings() {
+  fillSettings(await invoke("get_settings"));
+}
+
+document.querySelectorAll("#view-settings [data-key]").forEach((input) => {
+  input.addEventListener("change", () => saveSettings(readSettings()));
+});
+
+// ---- Views ----
+
+function showView(name) {
+  view = name;
+  document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== `view-${name}`));
+  document.querySelectorAll("#tabs button").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+}
+
+async function render() {
+  renderNow();
+  try {
+    if (view === "week") await renderWeek();
+    if (view === "sessions") await renderSessions();
+    if (view === "settings") await renderSettings();
+  } catch (e) {
+    console.error(e);
+  }
+  fitWindow();
+}
+
+$("tabs").addEventListener("click", (e) => {
+  const name = e.target.dataset && e.target.dataset.view;
+  if (!name) return;
+  showView(name);
+  render();
+});
 
 async function refresh() {
   try {
@@ -218,6 +417,14 @@ async function refresh() {
 
 listen("usage-updated", (event) => {
   snapshot = event.payload;
+  render();
+});
+listen("refit", () => {
+  lastHeight = 0;
+  fitWindow();
+});
+listen("open-settings", () => {
+  showView("settings");
   render();
 });
 

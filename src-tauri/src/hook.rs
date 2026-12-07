@@ -1,8 +1,9 @@
 //! Claude Code statusline hook (`claude-usage-meter --hook`) and its installer.
 //!
 //! Claude Code runs the hook with a JSON document on stdin. We keep only the
-//! two rate-limit windows plus a timestamp, write them to `~/.claude-usage-meter/usage.json`,
-//! and print a status line. Nothing else from the document is stored.
+//! rate-limit windows plus a timestamp, write them to `~/.claude-usage-meter/usage.json`,
+//! and print a status line. Nothing else from the document is stored, unless
+//! the user has turned on session details (see `sessions.rs` for what that adds).
 
 use crate::usage::{self, Settings};
 use serde_json::{json, Map, Value};
@@ -20,21 +21,72 @@ pub fn run() -> i32 {
     // Some shells prepend a byte-order mark when piping text.
     let doc: Value = serde_json::from_str(input.trim_start_matches('\u{feff}').trim()).unwrap_or(Value::Null);
 
+    let settings = Settings::load();
+    let now = usage::now();
     let windows = extract_windows(&doc);
+    // The 5-hour reading before this one, to work out what this update used.
+    let previous = usage::usage_file()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|old| five_hour_reading(old.get("rate_limits")?.as_object()?));
     if !windows.is_empty() {
         if let Some(path) = usage::usage_file() {
-            let out = json!({ "captured_at": usage::now(), "rate_limits": windows });
+            let out = json!({ "captured_at": now, "rate_limits": windows });
             let _ = usage::write_atomic(&path, out.to_string().as_bytes());
         }
     }
+    if settings.session_details {
+        crate::sessions::record(&doc, previous, five_hour_reading(&windows), now);
+    }
 
-    match Settings::load().passthrough {
-        Some(cmd) if !cmd.trim().is_empty() => run_passthrough(&cmd, &input),
+    match &settings.passthrough {
+        Some(cmd) if !cmd.trim().is_empty() => run_passthrough(cmd, &input),
         _ => {
-            println!("{}", status_line(&windows));
+            let line = match settings.status_line.as_deref().map(str::trim) {
+                Some(template) if !template.is_empty() => fill_template(template, &windows, now),
+                _ => status_line(&windows),
+            };
+            println!("{line}");
             0
         }
     }
+}
+
+fn five_hour_reading(windows: &Map<String, Value>) -> Option<crate::sessions::Reading> {
+    let window = windows.get("five_hour")?;
+    Some((window.get("used_percentage")?.as_f64()?, window.get("resets_at").and_then(Value::as_i64)))
+}
+
+/// Fill a custom status line. `{five_hour}` becomes that limit's percentage and
+/// `{five_hour_reset}` the time until it resets; any limit name works. A
+/// placeholder with no data becomes `--`.
+fn fill_template(template: &str, windows: &Map<String, Value>, now: i64) -> String {
+    let mut out = String::new();
+    let mut rest = template;
+    while let Some(start) = rest.find('{') {
+        out.push_str(&rest[..start]);
+        let Some(len) = rest[start..].find('}') else {
+            out.push_str(&rest[start..]);
+            return out.chars().filter(|c| !c.is_control()).take(200).collect();
+        };
+        let name = &rest[start + 1..start + len];
+        let (key, wants_reset) = match name.strip_suffix("_reset") {
+            Some(key) => (key, true),
+            None => (name, false),
+        };
+        let value = windows.get(key).and_then(|w| {
+            if wants_reset {
+                let left = w.get("resets_at")?.as_i64()? - now;
+                (left > 0).then(|| crate::alerts::format_duration(left))
+            } else {
+                Some((w.get("used_percentage")?.as_f64()?.round() as i64).to_string())
+            }
+        });
+        out.push_str(value.as_deref().unwrap_or("--"));
+        rest = &rest[start + len + 1..];
+    }
+    out.push_str(rest);
+    out.chars().filter(|c| !c.is_control()).take(200).collect()
 }
 
 /// Most windows we will ever store; a guard against a malformed document.
@@ -126,16 +178,29 @@ fn claude_settings_path() -> Result<PathBuf, String> {
 
 fn read_claude_settings(path: &PathBuf) -> Result<Value, String> {
     match std::fs::read_to_string(path) {
-        Ok(text) if !text.trim().is_empty() => serde_json::from_str(&text)
-            .map_err(|e| format!("{} is not valid JSON ({e}); left untouched.", path.display())),
-        _ => Ok(json!({})),
+        Ok(text) => {
+            let text = text.trim_start_matches('\u{feff}');
+            if text.trim().is_empty() {
+                return Ok(json!({}));
+            }
+            serde_json::from_str(text).map_err(|e| format!("{} is not valid JSON ({e}); left untouched.", path.display()))
+        }
+        // Only a missing file counts as empty. A file that exists but cannot be
+        // read (locked, or not UTF-8) must never be replaced with a fresh one.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+        Err(e) => Err(format!("Could not read {} ({e}); left untouched.", path.display())),
     }
 }
 
 /// True only for a command of the exact shape `install` writes: this program's
 /// executable (any folder), optionally quoted, followed by `--hook`.
 fn is_ours(command: &str) -> bool {
-    let Some(program) = command.trim().strip_suffix(HOOK_FLAG) else { return false };
+    is_ours_with(command, HOOK_FLAG)
+}
+
+/// As `is_ours`, for a command ending in the given flag.
+fn is_ours_with(command: &str, flag: &str) -> bool {
+    let Some(program) = command.trim().strip_suffix(flag) else { return false };
     let program = program.trim().trim_start_matches("& ").trim_matches(['"', '\'']);
     let file = program.rsplit(['/', '\\']).next().unwrap_or("").to_ascii_lowercase();
     // "usage-tray" was this app's name in version 0.1; still recognised so an
@@ -190,6 +255,10 @@ pub fn is_installed() -> bool {
 }
 
 fn our_command() -> Result<String, String> {
+    our_command_with(HOOK_FLAG)
+}
+
+fn our_command_with(flag: &str) -> Result<String, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let shell = if !cfg!(windows) {
         Shell::Posix
@@ -198,7 +267,7 @@ fn our_command() -> Result<String, String> {
     } else {
         Shell::PowerShell
     };
-    quote_command(&exe.to_string_lossy(), shell)
+    quote_command_with(&exe.to_string_lossy(), shell, flag)
 }
 
 #[derive(Clone, Copy)]
@@ -210,7 +279,12 @@ enum Shell {
 
 /// Build the shell command that runs this executable as the hook, quoted so
 /// that no character in the install path is interpreted by the shell.
+#[cfg(test)]
 fn quote_command(exe: &str, shell: Shell) -> Result<String, String> {
+    quote_command_with(exe, shell, HOOK_FLAG)
+}
+
+fn quote_command_with(exe: &str, shell: Shell, flag: &str) -> Result<String, String> {
     if !matches!(shell, Shell::Posix) {
         // Both Windows shells expand `$` and backtick inside double quotes.
         // Such folder names are rare, so refuse rather than risk mis-quoting.
@@ -222,11 +296,64 @@ fn quote_command(exe: &str, shell: Shell) -> Result<String, String> {
         }
         // PowerShell needs the call operator to run a quoted path.
         let call = if matches!(shell, Shell::PowerShell) { "& " } else { "" };
-        Ok(format!("{call}\"{path}\" {HOOK_FLAG}"))
+        Ok(format!("{call}\"{path}\" {flag}"))
     } else {
         // POSIX single quotes are fully literal; close, escape and reopen for a quote.
-        Ok(format!("'{}' {HOOK_FLAG}", exe.replace('\'', r"'\''")))
+        Ok(format!("'{}' {flag}", exe.replace('\'', r"'\''")))
     }
+}
+
+const PROMPT_FLAG: &str = "--prompt-hook";
+
+fn is_our_prompt_hook(entry: &Value) -> bool {
+    entry.get("command").and_then(Value::as_str).is_some_and(|c| is_ours_with(c, PROMPT_FLAG))
+}
+
+/// Whether Claude Code is set to ask this app for a usage note on each prompt.
+pub fn prompt_hook_installed() -> bool {
+    claude_settings_path()
+        .ok()
+        .and_then(|p| read_claude_settings(&p).ok())
+        .and_then(|doc| {
+            let groups = doc.pointer("/hooks/UserPromptSubmit")?.as_array()?.clone();
+            Some(groups.iter().any(|g| {
+                g.get("hooks").and_then(Value::as_array).is_some_and(|hooks| hooks.iter().any(is_our_prompt_hook))
+            }))
+        })
+        .unwrap_or(false)
+}
+
+/// Add or remove the Claude Code hook that tells Claude when a limit is close.
+/// Only our own entry under `hooks.UserPromptSubmit` is touched.
+pub fn set_prompt_hook(enable: bool) -> Result<(), String> {
+    let path = claude_settings_path()?;
+    let mut doc = read_claude_settings(&path)?;
+    let root = doc.as_object_mut().ok_or("Claude settings file is not a JSON object; left untouched.")?;
+    let command = our_command_with(PROMPT_FLAG)?;
+
+    let hooks = root.entry("hooks").or_insert_with(|| json!({}));
+    let hooks = hooks.as_object_mut().ok_or("The hooks entry in Claude settings is not an object; left untouched.")?;
+    let groups = hooks.entry("UserPromptSubmit").or_insert_with(|| json!([]));
+    let groups = groups.as_array_mut().ok_or("hooks.UserPromptSubmit in Claude settings is not a list; left untouched.")?;
+
+    // Remove our entry wherever it is, dropping any group that leaves empty.
+    for group in groups.iter_mut() {
+        if let Some(list) = group.get_mut("hooks").and_then(Value::as_array_mut) {
+            list.retain(|entry| !is_our_prompt_hook(entry));
+        }
+    }
+    groups.retain(|g| g.get("hooks").and_then(Value::as_array).is_none_or(|list| !list.is_empty()));
+    if enable {
+        groups.push(json!({ "hooks": [{ "type": "command", "command": command }] }));
+    }
+
+    if groups.is_empty() {
+        hooks.remove("UserPromptSubmit");
+    }
+    if hooks.is_empty() {
+        root.remove("hooks");
+    }
+    write_claude_settings(&path, &doc)
 }
 
 fn write_claude_settings(path: &PathBuf, doc: &Value) -> Result<(), String> {

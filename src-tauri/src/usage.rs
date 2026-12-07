@@ -52,6 +52,14 @@ pub fn history_file() -> Option<PathBuf> {
     data_dir().map(|d| d.join("history.json"))
 }
 
+pub fn sessions_file() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("sessions.json"))
+}
+
+pub fn alerts_file() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("alerts.json"))
+}
+
 pub fn settings_file() -> Option<PathBuf> {
     data_dir().map(|d| d.join("settings.json"))
 }
@@ -79,6 +87,24 @@ pub struct Settings {
     pub mini_visible: bool,
     /// Last position of the mini window, in physical pixels.
     pub mini_pos: Option<(i32, i32)>,
+    /// Size the user dragged the details window to, in logical pixels. While
+    /// unset the window sizes itself to fit its content.
+    pub popup_size: Option<(f64, f64)>,
+    /// Notify when a limit crosses the warning or critical threshold.
+    pub notify_thresholds: bool,
+    /// Notify when the current pace would hit a limit soon.
+    pub notify_pace: bool,
+    /// Notify when a heavily used window resets.
+    pub notify_reset: bool,
+    /// Notify when a session's context window is nearly full.
+    pub notify_context: bool,
+    /// Opt-in: also record each session's project folder name, model, context
+    /// fullness and cost, for the Sessions view and the usage breakdown.
+    pub session_details: bool,
+    /// Which limit the tray icon shows: "five_hour" or "highest".
+    pub icon_limit: String,
+    /// Optional custom status line text, with placeholders such as `{five_hour}`.
+    pub status_line: Option<String>,
 }
 
 impl Default for Settings {
@@ -88,6 +114,14 @@ impl Default for Settings {
             passthrough: None,
             mini_visible: true,
             mini_pos: None,
+            popup_size: None,
+            notify_thresholds: true,
+            notify_pace: true,
+            notify_reset: true,
+            notify_context: true,
+            session_details: false,
+            icon_limit: "five_hour".into(),
+            status_line: None,
         }
     }
 }
@@ -119,6 +153,8 @@ pub struct Limit {
     /// Length of the window in seconds when the key tells us (5 hours, 7 days);
     /// lets the UI compare usage with how much of the window has passed.
     pub window_secs: Option<i64>,
+    /// Where usage is heading, filled in from recorded history.
+    pub forecast: Option<crate::forecast::Forecast>,
 }
 
 /// Window length implied by a limit's key, if any.
@@ -230,7 +266,15 @@ fn parse_limits(rate_limits: &Value, now: i64) -> Vec<Limit> {
                 Some(t) if t <= now => (0.0, None),
                 _ => (used_pct.clamp(0.0, 100.0), resets_at),
             };
-            Some(Limit { key: key.clone(), label, short, used_pct, resets_at, window_secs: window_secs(key) })
+            Some(Limit {
+                key: key.clone(),
+                label,
+                short,
+                used_pct,
+                resets_at,
+                window_secs: window_secs(key),
+                forecast: None,
+            })
         })
         .collect();
     limits.sort_by(|a, b| (sort_rank(&a.key), &a.key).cmp(&(sort_rank(&b.key), &b.key)));

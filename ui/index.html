@@ -8,44 +8,110 @@
 </head>
 <body>
   <main id="root">
-    <header>
-      <span class="title">Claude usage</span>
-      <span id="status" class="status"><i class="dot"></i><span id="age"></span></span>
+    <!-- The header is the handle for dragging the window. -->
+    <header data-tauri-drag-region title="Drag to move">
+      <span class="title" data-tauri-drag-region>Claude usage</span>
+      <span id="status" class="status" data-tauri-drag-region><i class="dot" data-tauri-drag-region></i><span id="age" data-tauri-drag-region></span></span>
     </header>
 
-    <!-- The first limit (normally the 5-hour window) is the headline. -->
-    <section class="hero" id="hero">
-      <div class="hero-top">
-        <div class="big"><span id="hero-pct">--</span><span class="unit">%</span></div>
-        <div class="hero-meta">
-          <div class="hero-label" id="hero-label">5-hour</div>
-          <div class="hero-reset" id="hero-reset"></div>
+    <nav class="tabs" id="tabs">
+      <button type="button" data-view="now" class="active">Now</button>
+      <button type="button" data-view="week">Week</button>
+      <button type="button" data-view="sessions">Sessions</button>
+      <button type="button" data-view="settings">Settings</button>
+    </nav>
+
+    <!-- Now: the first limit (normally the 5-hour window) is the headline. -->
+    <div class="view" id="view-now">
+      <section class="hero" id="hero">
+        <div class="hero-top">
+          <div class="big"><span id="hero-pct">--</span><span class="unit">%</span></div>
+          <div class="hero-meta">
+            <div class="hero-label" id="hero-label">5-hour</div>
+            <div class="hero-reset" id="hero-reset"></div>
+          </div>
         </div>
+        <div class="track" id="hero-track"><div class="fill"></div><i class="pace" title="How much of this window has passed"></i></div>
+        <p class="verdict" id="verdict"></p>
+      </section>
+
+      <section class="trend" id="trend">
+        <div class="trend-head"><span id="trend-title">Last 24 hours</span><span id="trend-peak"></span></div>
+        <svg id="chart" viewBox="0 0 300 44" preserveAspectRatio="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="currentColor" stop-opacity="0.32"></stop>
+              <stop offset="1" stop-color="currentColor" stop-opacity="0"></stop>
+            </linearGradient>
+          </defs>
+          <path class="area" fill="url(#fade)"></path>
+          <path class="line"></path>
+        </svg>
+        <p class="trend-empty" id="trend-empty" hidden>Recording starts with your next Claude Code reply.</p>
+      </section>
+
+      <!-- Every other limit, built by main.js. -->
+      <section class="others" id="others"></section>
+
+      <p id="message" hidden></p>
+      <button id="setup" class="primary" type="button" hidden>Connect to Claude Code</button>
+    </div>
+
+    <!-- Week: when you use Claude, and where the 7-day limit is heading. -->
+    <div class="view" id="view-week" hidden>
+      <div class="section-head"><span>When you used Claude</span><span class="hint">last 7 days</span></div>
+      <div class="heat" id="heat"></div>
+      <div class="heat-axis"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span></span></div>
+      <p class="note" id="week-empty" hidden>The week fills in as you use Claude Code.</p>
+      <div class="facts" id="week-facts"></div>
+    </div>
+
+    <!-- Sessions: opt-in details about live sessions and what used the limit. -->
+    <div class="view" id="view-sessions" hidden>
+      <div id="sessions-off" hidden>
+        <p class="note">Session details are off. When on, the meter also records each session's project folder name, model, context fullness and cost. It stays on this computer.</p>
+        <button id="sessions-enable" class="primary" type="button">Turn on session details</button>
       </div>
-      <div class="track" id="hero-track"><div class="fill"></div><i class="pace" title="How much of this window has passed"></i></div>
-      <p class="verdict" id="verdict"></p>
-    </section>
+      <div id="sessions-on" hidden>
+        <div class="section-head"><span>Live sessions</span><span class="hint">context window</span></div>
+        <div id="session-list"></div>
+        <div class="section-head spaced"><span>What used your limit</span><span class="hint">last 7 days</span></div>
+        <div id="breakdown"></div>
+      </div>
+    </div>
 
-    <section class="trend" id="trend">
-      <div class="trend-head"><span id="trend-title">Last 24 hours</span><span id="trend-peak"></span></div>
-      <svg id="chart" viewBox="0 0 300 44" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="currentColor" stop-opacity="0.32"></stop>
-            <stop offset="1" stop-color="currentColor" stop-opacity="0"></stop>
-          </linearGradient>
-        </defs>
-        <path class="area" fill="url(#fade)"></path>
-        <path class="line"></path>
-      </svg>
-      <p class="trend-empty" id="trend-empty" hidden>Recording starts with your next Claude Code reply.</p>
-    </section>
+    <!-- Settings: saved as soon as something changes. -->
+    <div class="view" id="view-settings" hidden>
+      <div class="group">General</div>
+      <label class="row"><span>Start when I log in</span><input type="checkbox" data-key="autostart"></label>
+      <label class="row"><span>Mini window</span><input type="checkbox" data-key="mini_visible"></label>
+      <label class="row"><span>Tray icon shows</span>
+        <select data-key="icon_limit">
+          <option value="five_hour">5-hour limit</option>
+          <option value="highest">Highest limit</option>
+        </select>
+      </label>
 
-    <!-- Every other limit, built by main.js. -->
-    <section class="others" id="others"></section>
+      <div class="group">Notify me</div>
+      <label class="row"><span>When a limit passes a threshold</span><input type="checkbox" data-key="notify_thresholds"></label>
+      <label class="row"><span>When I'm on pace to run out soon</span><input type="checkbox" data-key="notify_pace"></label>
+      <label class="row"><span>When a busy window resets</span><input type="checkbox" data-key="notify_reset"></label>
+      <label class="row"><span>When a session's context is nearly full</span><input type="checkbox" data-key="notify_context"></label>
+      <div class="row"><span>Warning at</span>
+        <span class="pair"><input type="number" min="1" max="99" data-key="warn">%</span>
+      </div>
+      <div class="row"><span>Critical at</span>
+        <span class="pair"><input type="number" min="2" max="100" data-key="crit">%</span>
+      </div>
 
-    <p id="message" hidden></p>
-    <button id="setup" type="button" hidden>Connect to Claude Code</button>
+      <div class="group">Claude Code</div>
+      <label class="row"><span>Record session details<small>Project folder name, model, context and cost</small></span><input type="checkbox" data-key="session_details"></label>
+      <label class="row"><span>Tell Claude when a limit is close<small>Adds a short note to your prompt near a limit</small></span><input type="checkbox" data-key="prompt_hook"></label>
+      <div class="row stacked"><span>Status line text<small>Blank for the default. Example: {five_hour}% · resets in {five_hour_reset}</small></span>
+        <input type="text" maxlength="120" data-key="status_line" placeholder="{five_hour}% | {seven_day}%">
+      </div>
+      <p class="note error" id="settings-error" hidden></p>
+    </div>
   </main>
   <script src="main.js"></script>
 </body>

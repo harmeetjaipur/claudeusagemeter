@@ -1,9 +1,14 @@
 //! The tray application: tray icon, details popup, and the mini window.
 
+use crate::alerts::{self, format_duration};
 use crate::history;
 use crate::hook;
 use crate::icon::{self, Level};
+use crate::sessions;
 use crate::usage::{self, Limit, Settings, Snapshot};
+use serde::{Deserialize, Serialize};
+use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_notification::NotificationExt as _;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -26,6 +31,18 @@ struct AppState {
     popup_pinned: std::sync::atomic::AtomicBool,
     /// Mini window position waiting to be saved.
     mini_pos_pending: Mutex<Option<(i32, i32)>>,
+    /// Size the app last gave the popup (logical pixels). A resize to anything
+    /// else was the user dragging a border.
+    popup_auto_size: Mutex<Option<(f64, f64)>>,
+    /// When the app last resized the popup itself, in milliseconds.
+    popup_auto_at: AtomicI64,
+    /// Size the user dragged the popup to; while set, the popup stops fitting
+    /// itself to its content.
+    popup_user_size: Mutex<Option<(f64, f64)>>,
+    /// A user size waiting to be saved.
+    popup_size_pending: Mutex<Option<(f64, f64)>>,
+    /// The tray menu's "Mini window" tick, so Settings can keep it in step.
+    mini_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
 }
 
 fn now_ms() -> i64 {
@@ -38,24 +55,11 @@ fn now_ms() -> i64 {
 fn current_snapshot(app: &AppHandle) -> Snapshot {
     let mut snap = usage::load_snapshot();
     snap.hook_installed = hook::is_installed();
-    if let Some(first) = snap.limits.first() {
-        snap.history = history::recent(&first.key, usage::now());
-    }
+    history::enrich(&mut snap, usage::now());
     if snap.error.is_none() {
         snap.error = app.state::<AppState>().notice.lock().unwrap().clone();
     }
     snap
-}
-
-fn format_duration(seconds: i64) -> String {
-    let (d, h, m) = (seconds / 86400, (seconds % 86400) / 3600, (seconds % 3600) / 60);
-    if d > 0 {
-        format!("{d}d {h}h")
-    } else if h > 0 {
-        format!("{h}h {m}m")
-    } else {
-        format!("{}m", m.max(1))
-    }
 }
 
 fn tooltip_line(l: &Limit, now: i64) -> String {
@@ -70,8 +74,13 @@ fn tooltip_line(l: &Limit, now: i64) -> String {
 /// What the tray shows for a snapshot: icon text, colour level and tooltip.
 fn tray_view(snap: &Snapshot) -> (String, Level, String) {
     let now = usage::now();
-    // Limits are ordered 5-hour first, so the icon shows the most immediate one.
-    let primary = snap.limits.first();
+    // Limits are ordered 5-hour first, so by default the icon shows the most
+    // immediate one; the user can ask for whichever limit is highest instead.
+    let primary = if Settings::load().icon_limit == "highest" {
+        snap.limits.iter().max_by(|a, b| a.used_pct.total_cmp(&b.used_pct))
+    } else {
+        snap.limits.first()
+    };
     let (text, level) = match primary {
         Some(l) => {
             let level = if l.used_pct >= snap.thresholds.crit {
@@ -130,15 +139,41 @@ fn fit_popup(app: AppHandle, height: f64) {
     if !height.is_finite() {
         return;
     }
-    if let Some(popup) = app.get_webview_window("popup") {
-        let _ = popup.set_size(tauri::LogicalSize::new(POPUP_WIDTH, height.clamp(160.0, 720.0)));
+    let state = app.state::<AppState>();
+    // Once the user has chosen a size, keep it; the content scrolls instead.
+    if state.popup_user_size.lock().unwrap().is_some() {
+        return;
     }
+    if let Some(popup) = app.get_webview_window("popup") {
+        let size = (POPUP_WIDTH, height.clamp(160.0, 720.0));
+        *state.popup_auto_size.lock().unwrap() = Some(size);
+        state.popup_auto_at.store(now_ms(), Ordering::Relaxed);
+        let _ = popup.set_size(tauri::LogicalSize::new(size.0, size.1));
+    }
+}
+
+/// Go back to sizing the popup to its content.
+fn reset_popup_size(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    *state.popup_user_size.lock().unwrap() = None;
+    *state.popup_size_pending.lock().unwrap() = None;
+    let mut settings = Settings::load();
+    settings.popup_size = None;
+    let _ = settings.save();
+    let _ = app.emit("refit", ());
 }
 
 fn apply(app: &AppHandle, snap: &Snapshot) {
     let (text, level, tooltip) = tray_view(snap);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_icon(Some(Image::new_owned(icon::render(&text, level), icon::SIZE, icon::SIZE)));
+        if cfg!(target_os = "macos") {
+            // Menu bar convention: a monochrome icon with the figure as text beside it.
+            let _ = tray.set_icon_templated(Some(Image::new_owned(icon::render_template(), icon::SIZE, icon::SIZE)));
+            let title = if text == "--" { text.clone() } else { format!("{text}%") };
+            let _ = tray.set_title(Some(title));
+        } else {
+            let _ = tray.set_icon(Some(Image::new_owned(icon::render(&text, level), icon::SIZE, icon::SIZE)));
+        }
         let _ = tray.set_tooltip(Some(tooltip));
     }
     resize_windows(app, snap.limits.len());
@@ -199,10 +234,18 @@ fn place_mini(window: &WebviewWindow, settings: &Settings) {
             return;
         }
     }
+    dock_mini_to_corner(window);
+}
+
+/// Put the mini window in the bottom-right corner of the usable screen area,
+/// just clear of the taskbar or dock.
+fn dock_mini_to_corner(window: &WebviewWindow) {
     let (Ok(Some(monitor)), Ok(size)) = (window.primary_monitor(), window.outer_size()) else { return };
     let scale = monitor.scale_factor();
-    let x = monitor.position().x + monitor.size().width as i32 - size.width as i32 - (24.0 * scale) as i32;
-    let y = monitor.position().y + monitor.size().height as i32 - size.height as i32 - (72.0 * scale) as i32;
+    let area = monitor.work_area();
+    let gap = (10.0 * scale) as i32;
+    let x = area.position.x + area.size.width as i32 - size.width as i32 - gap;
+    let y = area.position.y + area.size.height as i32 - size.height as i32 - gap;
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
@@ -218,6 +261,139 @@ fn set_mini_visible(app: &AppHandle, visible: bool) {
             let _ = window.hide();
         }
     }
+    // Keep the tray menu's tick in step when the change came from Settings.
+    if let Some(item) = app.state::<AppState>().mini_item.lock().unwrap().as_ref() {
+        let _ = item.set_checked(visible);
+    }
+}
+
+/// Everything the Settings view shows. Start-on-login and the Claude Code
+/// prompt hook live in the system and in Claude's settings, not in ours.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct SettingsView {
+    warn: f64,
+    crit: f64,
+    notify_thresholds: bool,
+    notify_pace: bool,
+    notify_reset: bool,
+    notify_context: bool,
+    session_details: bool,
+    icon_limit: String,
+    status_line: String,
+    mini_visible: bool,
+    autostart: bool,
+    prompt_hook: bool,
+}
+
+fn settings_view(app: &AppHandle) -> SettingsView {
+    let s = Settings::load();
+    SettingsView {
+        warn: s.thresholds.warn,
+        crit: s.thresholds.crit,
+        notify_thresholds: s.notify_thresholds,
+        notify_pace: s.notify_pace,
+        notify_reset: s.notify_reset,
+        notify_context: s.notify_context,
+        session_details: s.session_details,
+        icon_limit: s.icon_limit,
+        status_line: s.status_line.unwrap_or_default(),
+        mini_visible: s.mini_visible,
+        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        prompt_hook: hook::prompt_hook_installed(),
+    }
+}
+
+#[tauri::command]
+fn get_settings(app: AppHandle) -> SettingsView {
+    settings_view(&app)
+}
+
+/// Save the Settings view. Returns the settings as they now are, or a message
+/// for the first thing that could not be applied.
+#[tauri::command]
+fn save_settings(app: AppHandle, view: SettingsView) -> Result<SettingsView, String> {
+    let before = settings_view(&app);
+    let mut s = Settings::load();
+
+    let crit = if view.crit.is_finite() { view.crit.clamp(2.0, 100.0) } else { s.thresholds.crit };
+    let warn = if view.warn.is_finite() { view.warn.clamp(1.0, crit - 1.0) } else { s.thresholds.warn };
+    s.thresholds = usage::Thresholds { warn, crit };
+    s.notify_thresholds = view.notify_thresholds;
+    s.notify_pace = view.notify_pace;
+    s.notify_reset = view.notify_reset;
+    s.notify_context = view.notify_context;
+    s.session_details = view.session_details;
+    s.icon_limit = if view.icon_limit == "highest" { "highest".into() } else { "five_hour".into() };
+    let template: String = view.status_line.chars().filter(|c| !c.is_control()).take(120).collect();
+    s.status_line = Some(template.trim().to_string()).filter(|t| !t.is_empty());
+    s.save().map_err(|e| format!("Could not save settings: {e}"))?;
+
+    // Turning session details off also removes what was recorded.
+    if before.session_details && !view.session_details {
+        if let Some(path) = usage::sessions_file() {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+    if view.mini_visible != before.mini_visible {
+        set_mini_visible(&app, view.mini_visible);
+    }
+    if view.autostart != before.autostart {
+        let launcher = app.autolaunch();
+        let result = if view.autostart { launcher.enable() } else { launcher.disable() };
+        result.map_err(|e| format!("Could not change start on login: {e}"))?;
+    }
+    if view.prompt_hook != before.prompt_hook {
+        hook::set_prompt_hook(view.prompt_hook)?;
+    }
+
+    apply(&app, &current_snapshot(&app));
+    Ok(settings_view(&app))
+}
+
+#[tauri::command]
+fn dock_mini(app: AppHandle) {
+    if let Some(window) = app.get_webview_window("mini") {
+        dock_mini_to_corner(&window);
+    }
+}
+
+/// Data for the Week view: a week of 5-hour readings and the 7-day limit.
+#[derive(Serialize)]
+struct WeekView {
+    points: Vec<(i64, f64)>,
+    weekly: Option<Limit>,
+    now: i64,
+}
+
+#[tauri::command]
+fn get_week(app: AppHandle) -> WeekView {
+    let now = usage::now();
+    let snap = current_snapshot(&app);
+    WeekView {
+        points: history::since("five_hour", now - 7 * 86400),
+        weekly: snap.limits.into_iter().find(|l| l.key == "seven_day"),
+        now,
+    }
+}
+
+/// Data for the Sessions view.
+#[derive(Serialize)]
+struct SessionsView {
+    enabled: bool,
+    sessions: Vec<sessions::Session>,
+    breakdown: sessions::Breakdown,
+    now: i64,
+}
+
+#[tauri::command]
+fn get_sessions() -> SessionsView {
+    let now = usage::now();
+    let enabled = Settings::load().session_details;
+    let store = if enabled { sessions::load() } else { sessions::Store::default() };
+    let mut live: Vec<sessions::Session> =
+        store.sessions.values().filter(|s| now - s.updated_at <= 12 * 3600).cloned().collect();
+    live.sort_by_key(|s| std::cmp::Reverse(s.updated_at));
+    SessionsView { enabled, sessions: live, breakdown: sessions::breakdown(&store, now, 7), now }
 }
 
 #[tauri::command]
@@ -262,6 +438,7 @@ fn spawn_poller(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last: Option<(Snapshot, String)> = None;
         let mut last_recorded = 0;
+        let mut alert_state = alerts::load_state();
         loop {
             let mut snap = current_snapshot(&app);
             if snap.updated_at != last_recorded {
@@ -274,9 +451,27 @@ fn spawn_poller(app: AppHandle) {
             if last.as_ref().map(|(s, t)| s != &snap || t != &tooltip).unwrap_or(true) {
                 let (handle, payload) = (app.clone(), snap.clone());
                 let _ = app.run_on_main_thread(move || apply(&handle, &payload));
-                last = Some((snap, tooltip));
+                last = Some((snap.clone(), tooltip));
             }
 
+            // Desktop notifications for anything newly worth knowing.
+            let settings = Settings::load();
+            let live_sessions = if settings.session_details { sessions::load().sessions } else { Default::default() };
+            let before = alert_state.clone();
+            let notices = alerts::evaluate(&snap, &live_sessions, &settings, &mut alert_state, usage::now());
+            if alert_state != before {
+                alerts::save_state(&alert_state);
+            }
+            for notice in notices {
+                let _ = app.notification().builder().title(notice.title).body(notice.body).show();
+            }
+
+            let size = app.state::<AppState>().popup_size_pending.lock().unwrap().take();
+            if let Some(size) = size {
+                let mut settings = Settings::load();
+                settings.popup_size = Some(size);
+                let _ = settings.save();
+            }
             let pending = app.state::<AppState>().mini_pos_pending.lock().unwrap().take();
             if let Some(pos) = pending {
                 let mut settings = Settings::load();
@@ -294,14 +489,21 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let settings = Settings::load();
     let details = MenuItem::with_id(app, "details", "Show details", true, None::<&str>)?;
     let mini = CheckMenuItem::with_id(app, "mini", "Mini window", true, settings.mini_visible, None::<&str>)?;
+    let dock = MenuItem::with_id(app, "dock", "Move mini window to corner", true, None::<&str>)?;
+    let refit = MenuItem::with_id(app, "refit", "Reset details window size", true, None::<&str>)?;
+    let prefs = MenuItem::with_id(app, "settings", "Settings", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Set up Claude Code status line", true, None::<&str>)?;
     let remove = MenuItem::with_id(app, "remove", "Remove status line setup", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    *app.state::<AppState>().mini_item.lock().unwrap() = Some(mini.clone());
     let menu = Menu::with_items(
         app,
         &[
             &details,
             &mini,
+            &dock,
+            &refit,
+            &prefs,
             &PredefinedMenuItem::separator(app)?,
             &setup,
             &remove,
@@ -323,8 +525,27 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 let visible = mini_item.is_checked().unwrap_or(true);
                 set_mini_visible(app, visible);
             }
+            "dock" => {
+                if let Some(window) = app.get_webview_window("mini") {
+                    dock_mini_to_corner(&window);
+                }
+            }
+            "refit" => {
+                reset_popup_size(app);
+                show_popup(app, None);
+            }
+            "settings" => {
+                show_popup(app, None);
+                let _ = app.emit("open-settings", ());
+            }
             "setup" | "remove" => {
-                let result = if event.id.as_ref() == "setup" { hook::install() } else { hook::uninstall() };
+                let result = if event.id.as_ref() == "setup" {
+                    hook::install()
+                } else {
+                    // Leave nothing of ours behind in Claude's settings.
+                    let _ = hook::set_prompt_hook(false);
+                    hook::uninstall()
+                };
                 // Success is shown by the popup's own state; only errors need a notice.
                 *app.state::<AppState>().notice.lock().unwrap() = result.err();
                 apply(app, &current_snapshot(app));
@@ -369,8 +590,21 @@ pub fn run() {
     };
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![get_usage, hide_popup, open_details, setup_hook, fit_popup])
+        .invoke_handler(tauri::generate_handler![
+            get_usage,
+            hide_popup,
+            open_details,
+            setup_hook,
+            fit_popup,
+            get_settings,
+            save_settings,
+            dock_mini,
+            get_week,
+            get_sessions
+        ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -379,6 +613,13 @@ pub fn run() {
             build_tray(&handle)?;
 
             let settings = Settings::load();
+            if let (Some((w, h)), Some(popup)) = (settings.popup_size, handle.get_webview_window("popup")) {
+                if w.is_finite() && h.is_finite() {
+                    let size = (w.clamp(280.0, 1600.0), h.clamp(160.0, 1600.0));
+                    *handle.state::<AppState>().popup_user_size.lock().unwrap() = Some(size);
+                    let _ = popup.set_size(tauri::LogicalSize::new(size.0, size.1));
+                }
+            }
             if settings.mini_visible {
                 if let Some(window) = handle.get_webview_window("mini") {
                     place_mini(&window, &settings);
@@ -404,6 +645,30 @@ pub fn run() {
                 }
                 window.state::<AppState>().popup_hidden_at.store(now_ms(), Ordering::Relaxed);
                 let _ = window.hide();
+            }
+            WindowEvent::Resized(physical) if window.label() == "popup" => {
+                let state = window.state::<AppState>();
+                let scale = window.scale_factor().unwrap_or(1.0);
+                let (w, h) = (physical.width as f64 / scale, physical.height as f64 / scale);
+                if w < 1.0 || h < 1.0 {
+                    return; // minimised or not laid out yet
+                }
+                // Sizes the app chose itself: the configured starting size, the
+                // last content fit, or the user's saved size being restored.
+                let near = |(ew, eh): (f64, f64)| (w - ew).abs() <= 3.0 && (h - eh).abs() <= 3.0;
+                let auto = state.popup_auto_size.lock().unwrap().unwrap_or((POPUP_WIDTH, 300.0));
+                let user = *state.popup_user_size.lock().unwrap();
+                if near(auto) && user.is_none() || user.is_some_and(near) {
+                    return;
+                }
+                // Resize events from the app's own recent fits can arrive late
+                // and out of order; they are not the user.
+                if now_ms() - state.popup_auto_at.load(Ordering::Relaxed) < 500 {
+                    return;
+                }
+                // Anything else is the user dragging a border.
+                *state.popup_user_size.lock().unwrap() = Some((w, h));
+                *state.popup_size_pending.lock().unwrap() = Some((w, h));
             }
             WindowEvent::Moved(pos) if window.label() == "mini" => {
                 *window.state::<AppState>().mini_pos_pending.lock().unwrap() = Some((pos.x, pos.y));
