@@ -54,9 +54,14 @@ jobs:
         shell: bash
         run: |
           mkdir dist
-          find src-tauri/target/release/bundle -type f \
+          # Only this app's installers: the bundle folder also holds build tools
+          # (linuxdeploy) that must not be published.
+          find src-tauri/target/release/bundle -type f -name 'Usage Tray*' \
             \( -name '*.msi' -o -name '*-setup.exe' -o -name '*.dmg' -o -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' \) \
             -exec cp {} dist/ \;
+          # GitHub replaces spaces in release file names with dots. Do it here so
+          # the names in SHA256SUMS.txt match what people download.
+          for f in dist/*\ *; do [ -e "$f" ] && mv "$f" "${f// /.}"; done
           ls -l dist
 
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
