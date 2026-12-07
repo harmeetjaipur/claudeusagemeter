@@ -4,6 +4,17 @@ A small tray widget that shows how much of your Claude subscription limits you h
 
 Unofficial. Not affiliated with or endorsed by Anthropic.
 
+<p>
+  <img src="docs/popup.png" width="320" alt="Details popup showing 38% of the 5-hour limit used, a pace marker, a projection, a 24-hour trend and the 7-day limit">
+  <img src="docs/popup-near-limit.png" width="320" alt="Details popup near the limit, in amber, warning that the limit will be reached before the window resets">
+</p>
+
+The mini window stays on top of your other windows:
+
+<p><img src="docs/mini.png" width="170" alt="Mini window showing 5-hour and 7-day usage as two small bars"></p>
+
+Screenshots use sample data.
+
 ## Download
 
 **[Get the latest installer from the Releases page](https://github.com/harmeetjaipur/claudeusagemeter/releases/latest)**
