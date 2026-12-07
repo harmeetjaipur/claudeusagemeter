@@ -1,0 +1,5 @@
+# Every change needs the owner's review once branch protection requires
+# code-owner approval. The workflow files are listed on their own because a
+# change there can alter what gets built and published.
+*          @harmeetjaipur
+/.github/  @harmeetjaipur

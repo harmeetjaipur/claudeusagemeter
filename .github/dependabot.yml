@@ -1,0 +1,20 @@
+# Opens pull requests when a dependency or a pinned GitHub Action has an update,
+# so security fixes are not missed. Updates are grouped to keep the noise down.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /src-tauri
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      rust-dependencies:
+        patterns: ["*"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

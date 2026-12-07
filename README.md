@@ -50,6 +50,8 @@ Numbers update whenever Claude Code gets a reply, so they are as fresh as your l
 - It stores only your usage percentages and reset times, in `~/.usage-tray/`.
 - Setup changes one entry (`statusLine`) in `~/.claude/settings.json` and keeps a backup. An existing status line keeps working. **Remove status line setup** in the tray menu undoes it.
 
+Found a security problem? See [SECURITY.md](SECURITY.md) for how to report it privately and how to verify a download.
+
 ## Build from source
 
 Needs [Rust](https://rustup.rs) and the [Tauri 2 prerequisites](https://tauri.app/start/prerequisites/).
