@@ -1,0 +1,79 @@
+//! A small local record of past readings, so the popup can draw a trend line.
+//! Stored in `~/.usage-tray/history.json` as `{ "<limit key>": [[time, pct], ...] }`.
+
+use crate::usage::{self, Snapshot};
+use std::collections::BTreeMap;
+
+/// How far back the popup's trend chart looks.
+pub const CHART_SECS: i64 = 24 * 3600;
+const KEEP_SECS: i64 = 8 * 24 * 3600;
+const MAX_POINTS: usize = 600;
+/// Unchanged readings closer together than this are not recorded again.
+const MIN_GAP_SECS: i64 = 300;
+
+type Points = Vec<(i64, f64)>;
+
+fn load() -> BTreeMap<String, Points> {
+    usage::history_file()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+/// Add the snapshot's readings to the history file. Call once per new capture.
+pub fn record(snap: &Snapshot) {
+    if snap.limits.is_empty() || snap.updated_at <= 0 {
+        return;
+    }
+    let mut all = load();
+    let mut changed = false;
+    for limit in &snap.limits {
+        let points = all.entry(limit.key.clone()).or_default();
+        if should_add(points, snap.updated_at, limit.used_pct) {
+            points.push((snap.updated_at, limit.used_pct));
+            changed = true;
+        }
+        let cutoff = snap.updated_at - KEEP_SECS;
+        points.retain(|(t, _)| *t >= cutoff);
+        if points.len() > MAX_POINTS {
+            let extra = points.len() - MAX_POINTS;
+            points.drain(..extra);
+        }
+    }
+    if changed {
+        if let (Some(path), Ok(text)) = (usage::history_file(), serde_json::to_string(&all)) {
+            let _ = usage::write_atomic(&path, text.as_bytes());
+        }
+    }
+}
+
+fn should_add(points: &Points, time: i64, pct: f64) -> bool {
+    match points.last() {
+        None => true,
+        Some((last_time, last_pct)) => {
+            time > *last_time && ((pct - last_pct).abs() >= 0.5 || time - last_time >= MIN_GAP_SECS)
+        }
+    }
+}
+
+/// Readings for one limit over the chart period, oldest first.
+pub fn recent(key: &str, now: i64) -> Points {
+    let mut points = load().remove(key).unwrap_or_default();
+    points.retain(|(t, _)| *t >= now - CHART_SECS && *t <= now);
+    points
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skips_unchanged_readings_that_are_close_together() {
+        let points = vec![(1000, 20.0)];
+        assert!(!should_add(&points, 1060, 20.0));
+        assert!(should_add(&points, 1060, 21.0));
+        assert!(should_add(&points, 1000 + MIN_GAP_SECS, 20.0));
+        assert!(!should_add(&points, 1000, 50.0), "same capture must not be added twice");
+        assert!(should_add(&Vec::new(), 5, 0.0));
+    }
+}

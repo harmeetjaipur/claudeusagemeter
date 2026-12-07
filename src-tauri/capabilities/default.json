@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Windows may listen for usage events and be dragged. No filesystem, shell or network access.",
+  "windows": ["popup", "mini"],
+  "permissions": ["core:event:default", "core:window:allow-start-dragging"]
+}

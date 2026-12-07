@@ -1,0 +1,10 @@
+/src-tauri/target/
+/src-tauri/gen/
+/src-tauri/icons/android/
+/src-tauri/icons/ios/
+node_modules/
+.env*
+*.pem
+*.key
+.DS_Store
+Thumbs.db

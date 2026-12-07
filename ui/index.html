@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Usage Tray</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="root">
+    <header>
+      <span class="title">Claude usage</span>
+      <span id="status" class="status"><i class="dot"></i><span id="age"></span></span>
+    </header>
+
+    <!-- The first limit (normally the 5-hour window) is the headline. -->
+    <section class="hero" id="hero">
+      <div class="hero-top">
+        <div class="big"><span id="hero-pct">--</span><span class="unit">%</span></div>
+        <div class="hero-meta">
+          <div class="hero-label" id="hero-label">5-hour</div>
+          <div class="hero-reset" id="hero-reset"></div>
+        </div>
+      </div>
+      <div class="track" id="hero-track"><div class="fill"></div><i class="pace" title="How much of this window has passed"></i></div>
+      <p class="verdict" id="verdict"></p>
+    </section>
+
+    <section class="trend" id="trend">
+      <div class="trend-head"><span id="trend-title">Last 24 hours</span><span id="trend-peak"></span></div>
+      <svg id="chart" viewBox="0 0 300 44" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stop-color="currentColor" stop-opacity="0.32"></stop>
+            <stop offset="1" stop-color="currentColor" stop-opacity="0"></stop>
+          </linearGradient>
+        </defs>
+        <path class="area" fill="url(#fade)"></path>
+        <path class="line"></path>
+      </svg>
+      <p class="trend-empty" id="trend-empty" hidden>Recording starts with your next Claude Code reply.</p>
+    </section>
+
+    <!-- Every other limit, built by main.js. -->
+    <section class="others" id="others"></section>
+
+    <p id="message" hidden></p>
+    <button id="setup" type="button" hidden>Connect to Claude Code</button>
+  </main>
+  <script src="main.js"></script>
+</body>
+</html>

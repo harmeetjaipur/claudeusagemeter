@@ -1,0 +1,420 @@
+//! The tray application: tray icon, details popup, and the mini window.
+
+use crate::history;
+use crate::hook;
+use crate::icon::{self, Level};
+use crate::usage::{self, Limit, Settings, Snapshot};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::image::Image;
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow, WindowEvent};
+
+const TRAY_ID: &str = "main";
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+struct AppState {
+    /// One-off message (for example the result of status line setup).
+    notice: Mutex<Option<String>>,
+    /// When the popup last hid itself, in milliseconds; see `toggle_popup`.
+    popup_hidden_at: AtomicI64,
+    /// Set while the first-run popup is open, so it stays up until the user
+    /// connects or dismisses it instead of vanishing when focus moves.
+    popup_pinned: std::sync::atomic::AtomicBool,
+    /// Mini window position waiting to be saved.
+    mini_pos_pending: Mutex<Option<(i32, i32)>>,
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn current_snapshot(app: &AppHandle) -> Snapshot {
+    let mut snap = usage::load_snapshot();
+    snap.hook_installed = hook::is_installed();
+    if let Some(first) = snap.limits.first() {
+        snap.history = history::recent(&first.key, usage::now());
+    }
+    if snap.error.is_none() {
+        snap.error = app.state::<AppState>().notice.lock().unwrap().clone();
+    }
+    snap
+}
+
+fn format_duration(seconds: i64) -> String {
+    let (d, h, m) = (seconds / 86400, (seconds % 86400) / 3600, (seconds % 3600) / 60);
+    if d > 0 {
+        format!("{d}d {h}h")
+    } else if h > 0 {
+        format!("{h}h {m}m")
+    } else {
+        format!("{}m", m.max(1))
+    }
+}
+
+fn tooltip_line(l: &Limit, now: i64) -> String {
+    match l.resets_at {
+        Some(t) if t > now => {
+            format!("{}: {}% (resets in {})", l.label, l.used_pct.round() as i64, format_duration(t - now))
+        }
+        _ => format!("{}: {}%", l.label, l.used_pct.round() as i64),
+    }
+}
+
+/// What the tray shows for a snapshot: icon text, colour level and tooltip.
+fn tray_view(snap: &Snapshot) -> (String, Level, String) {
+    let now = usage::now();
+    // Limits are ordered 5-hour first, so the icon shows the most immediate one.
+    let primary = snap.limits.first();
+    let (text, level) = match primary {
+        Some(l) => {
+            let level = if l.used_pct >= snap.thresholds.crit {
+                Level::Crit
+            } else if l.used_pct >= snap.thresholds.warn {
+                Level::Warn
+            } else {
+                Level::Ok
+            };
+            ((l.used_pct.round() as i64).to_string(), level)
+        }
+        None => ("--".to_string(), Level::Unknown),
+    };
+    let mut tooltip = String::from("Claude usage");
+    if snap.limits.is_empty() {
+        tooltip.push_str("\nNo data yet");
+    }
+    // Tray tooltips are short on Windows, so list at most four limits.
+    for l in snap.limits.iter().take(4) {
+        tooltip.push('\n');
+        tooltip.push_str(&tooltip_line(l, now));
+    }
+    if snap.stale && primary.is_some() {
+        tooltip.push_str("\n(not updated recently)");
+    }
+    (text, level, tooltip)
+}
+
+const POPUP_WIDTH: f64 = 320.0;
+
+/// Widen the mini window for the number of limits being shown, so extra limits
+/// (for example a per-model weekly limit) get their own cell. The popup sizes
+/// itself through `fit_popup`.
+fn resize_windows(app: &AppHandle, limit_count: usize) {
+    let shown = limit_count.max(2);
+    if let Some(mini) = app.get_webview_window("mini") {
+        let width = (shown.min(5) * 85) as f64;
+        let _ = mini.set_size(tauri::LogicalSize::new(width, 44.0));
+        // The window grows to the right; pull it back if that pushed it off screen.
+        if let (Ok(pos), Ok(Some(monitor))) = (mini.outer_position(), mini.current_monitor()) {
+            let scale = monitor.scale_factor();
+            let outer_width = (width * scale) as i32 + (16.0 * scale) as i32;
+            let right_edge = monitor.position().x + monitor.size().width as i32;
+            if pos.x + outer_width > right_edge {
+                let x = (right_edge - outer_width).max(monitor.position().x);
+                let _ = mini.set_position(PhysicalPosition::new(x, pos.y));
+            }
+        }
+    }
+}
+
+/// The popup reports the height its content needs, so it always fits exactly
+/// however many limits are shown.
+#[tauri::command]
+fn fit_popup(app: AppHandle, height: f64) {
+    if !height.is_finite() {
+        return;
+    }
+    if let Some(popup) = app.get_webview_window("popup") {
+        let _ = popup.set_size(tauri::LogicalSize::new(POPUP_WIDTH, height.clamp(160.0, 720.0)));
+    }
+}
+
+fn apply(app: &AppHandle, snap: &Snapshot) {
+    let (text, level, tooltip) = tray_view(snap);
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_icon(Some(Image::new_owned(icon::render(&text, level), icon::SIZE, icon::SIZE)));
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+    resize_windows(app, snap.limits.len());
+    let _ = app.emit("usage-updated", snap);
+}
+
+/// Place the popup next to the tray click, on whichever side has room.
+fn position_popup(window: &WebviewWindow, click: PhysicalPosition<f64>) {
+    let Ok(size) = window.outer_size() else { return };
+    let (w, h) = (size.width as f64, size.height as f64);
+    let monitor = window
+        .monitor_from_point(click.x, click.y)
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else { return };
+    let (mx, my) = (monitor.position().x as f64, monitor.position().y as f64);
+    let (mw, mh) = (monitor.size().width as f64, monitor.size().height as f64);
+
+    let margin = 12.0;
+    let x = (click.x - w / 2.0).clamp(mx + margin, (mx + mw - w - margin).max(mx + margin));
+    // Tray at the bottom (Windows, most Linux): open above. At the top (macOS): open below.
+    let y = if click.y > my + mh / 2.0 { click.y - h - margin } else { click.y + margin };
+    let y = y.clamp(my + margin, (my + mh - h - margin).max(my + margin));
+    let _ = window.set_position(PhysicalPosition::new(x as i32, y as i32));
+}
+
+fn show_popup(app: &AppHandle, click: Option<PhysicalPosition<f64>>) {
+    let Some(window) = app.get_webview_window("popup") else { return };
+    if let Some(click) = click {
+        position_popup(&window, click);
+    }
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+fn toggle_popup(app: &AppHandle, click: PhysicalPosition<f64>) {
+    let Some(window) = app.get_webview_window("popup") else { return };
+    if window.is_visible().unwrap_or(false) {
+        app.state::<AppState>().popup_pinned.store(false, Ordering::Relaxed);
+        let _ = window.hide();
+        return;
+    }
+    // Clicking the tray while the popup is open first blurs (and hides) it;
+    // without this check the same click would immediately reopen it.
+    let hidden_at = app.state::<AppState>().popup_hidden_at.load(Ordering::Relaxed);
+    if now_ms() - hidden_at < 300 {
+        return;
+    }
+    show_popup(app, Some(click));
+}
+
+fn place_mini(window: &WebviewWindow, settings: &Settings) {
+    if let Some((x, y)) = settings.mini_pos {
+        // Only reuse a saved position that is still on a connected monitor.
+        if window.monitor_from_point(x as f64 + 20.0, y as f64 + 10.0).ok().flatten().is_some() {
+            let _ = window.set_position(PhysicalPosition::new(x, y));
+            return;
+        }
+    }
+    let (Ok(Some(monitor)), Ok(size)) = (window.primary_monitor(), window.outer_size()) else { return };
+    let scale = monitor.scale_factor();
+    let x = monitor.position().x + monitor.size().width as i32 - size.width as i32 - (24.0 * scale) as i32;
+    let y = monitor.position().y + monitor.size().height as i32 - size.height as i32 - (72.0 * scale) as i32;
+    let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+fn set_mini_visible(app: &AppHandle, visible: bool) {
+    let mut settings = Settings::load();
+    settings.mini_visible = visible;
+    let _ = settings.save();
+    if let Some(window) = app.get_webview_window("mini") {
+        if visible {
+            place_mini(&window, &settings);
+            let _ = window.show();
+        } else {
+            let _ = window.hide();
+        }
+    }
+}
+
+#[tauri::command]
+fn get_usage(app: AppHandle) -> Snapshot {
+    current_snapshot(&app)
+}
+
+#[tauri::command]
+fn hide_popup(app: AppHandle) {
+    app.state::<AppState>().popup_pinned.store(false, Ordering::Relaxed);
+    if let Some(window) = app.get_webview_window("popup") {
+        let _ = window.hide();
+    }
+}
+
+/// Connect Claude Code's status line to this app (the popup's button).
+#[tauri::command]
+fn setup_hook(app: AppHandle) -> Snapshot {
+    let message = match hook::install() {
+        Ok(_) => None,
+        Err(e) => Some(e),
+    };
+    *app.state::<AppState>().notice.lock().unwrap() = message;
+    app.state::<AppState>().popup_pinned.store(false, Ordering::Relaxed);
+    let snap = current_snapshot(&app);
+    apply(&app, &snap);
+    snap
+}
+
+#[tauri::command]
+fn open_details(app: AppHandle) {
+    let click = app.get_webview_window("mini").and_then(|w| {
+        let pos = w.outer_position().ok()?;
+        let size = w.outer_size().ok()?;
+        Some(PhysicalPosition::new(pos.x as f64 + size.width as f64 / 2.0, pos.y as f64))
+    });
+    show_popup(&app, click);
+}
+
+/// Watch the usage file and keep the tray, popup and mini window current.
+fn spawn_poller(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last: Option<(Snapshot, String)> = None;
+        let mut last_recorded = 0;
+        loop {
+            let mut snap = current_snapshot(&app);
+            if snap.updated_at != last_recorded {
+                // A new capture arrived: add it to the trend history once.
+                history::record(&snap);
+                last_recorded = snap.updated_at;
+                snap = current_snapshot(&app);
+            }
+            let tooltip = tray_view(&snap).2;
+            if last.as_ref().map(|(s, t)| s != &snap || t != &tooltip).unwrap_or(true) {
+                let (handle, payload) = (app.clone(), snap.clone());
+                let _ = app.run_on_main_thread(move || apply(&handle, &payload));
+                last = Some((snap, tooltip));
+            }
+
+            let pending = app.state::<AppState>().mini_pos_pending.lock().unwrap().take();
+            if let Some(pos) = pending {
+                let mut settings = Settings::load();
+                if settings.mini_pos != Some(pos) {
+                    settings.mini_pos = Some(pos);
+                    let _ = settings.save();
+                }
+            }
+            std::thread::sleep(POLL_INTERVAL);
+        }
+    });
+}
+
+fn build_tray(app: &AppHandle) -> tauri::Result<()> {
+    let settings = Settings::load();
+    let details = MenuItem::with_id(app, "details", "Show details", true, None::<&str>)?;
+    let mini = CheckMenuItem::with_id(app, "mini", "Mini window", true, settings.mini_visible, None::<&str>)?;
+    let setup = MenuItem::with_id(app, "setup", "Set up Claude Code status line", true, None::<&str>)?;
+    let remove = MenuItem::with_id(app, "remove", "Remove status line setup", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &details,
+            &mini,
+            &PredefinedMenuItem::separator(app)?,
+            &setup,
+            &remove,
+            &PredefinedMenuItem::separator(app)?,
+            &quit,
+        ],
+    )?;
+
+    let (text, level, tooltip) = tray_view(&current_snapshot(app));
+    let mini_item = mini.clone();
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(Image::new_owned(icon::render(&text, level), icon::SIZE, icon::SIZE))
+        .tooltip(tooltip)
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id.as_ref() {
+            "details" => show_popup(app, None),
+            "mini" => {
+                let visible = mini_item.is_checked().unwrap_or(true);
+                set_mini_visible(app, visible);
+            }
+            "setup" | "remove" => {
+                let result = if event.id.as_ref() == "setup" { hook::install() } else { hook::uninstall() };
+                // Success is shown by the popup's own state; only errors need a notice.
+                *app.state::<AppState>().notice.lock().unwrap() = result.err();
+                apply(app, &current_snapshot(app));
+                show_popup(app, None);
+            }
+            "quit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                position,
+                ..
+            } = event
+            {
+                toggle_popup(tray.app_handle(), position);
+            }
+        })
+        .build(app)?;
+    Ok(())
+}
+
+/// Hold an exclusive lock for the life of the process so a second launch exits
+/// instead of adding a second tray icon.
+fn single_instance_lock() -> Option<std::fs::File> {
+    let dir = usage::data_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(dir.join("app.lock"))
+        .ok()?;
+    file.try_lock().ok()?;
+    Some(file)
+}
+
+pub fn run() {
+    let Some(_lock) = single_instance_lock() else {
+        return; // already running
+    };
+
+    tauri::Builder::default()
+        .manage(AppState::default())
+        .invoke_handler(tauri::generate_handler![get_usage, hide_popup, open_details, setup_hook, fit_popup])
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let handle = app.handle().clone();
+            build_tray(&handle)?;
+
+            let settings = Settings::load();
+            if settings.mini_visible {
+                if let Some(window) = handle.get_webview_window("mini") {
+                    place_mini(&window, &settings);
+                    let _ = window.show();
+                }
+            }
+            // Not connected yet: open the popup so the connect button is seen.
+            if !hook::is_installed() {
+                if let Some(window) = handle.get_webview_window("popup") {
+                    handle.state::<AppState>().popup_pinned.store(true, Ordering::Relaxed);
+                    let _ = window.center();
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
+            spawn_poller(handle);
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::Focused(false) if window.label() == "popup" => {
+                if window.state::<AppState>().popup_pinned.load(Ordering::Relaxed) {
+                    return;
+                }
+                window.state::<AppState>().popup_hidden_at.store(now_ms(), Ordering::Relaxed);
+                let _ = window.hide();
+            }
+            WindowEvent::Moved(pos) if window.label() == "mini" => {
+                *window.state::<AppState>().mini_pos_pending.lock().unwrap() = Some((pos.x, pos.y));
+            }
+            WindowEvent::CloseRequested { api, .. } => {
+                // Windows are only hidden; the app quits from the tray menu.
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            _ => {}
+        })
+        .run(tauri::generate_context!())
+        .expect("failed to start Usage Tray");
+}
