@@ -23,19 +23,20 @@ fn load() -> BTreeMap<String, Points> {
 }
 
 /// Add the snapshot's readings to the history file. Call once per new capture.
+/// Each limit is recorded at the time its own reading was taken.
 pub fn record(snap: &Snapshot) {
-    if snap.limits.is_empty() || snap.updated_at <= 0 {
+    if snap.limits.iter().all(|l| l.captured_at <= 0) {
         return;
     }
     let mut all = load();
     let mut changed = false;
-    for limit in &snap.limits {
+    for limit in snap.limits.iter().filter(|l| l.captured_at > 0) {
         let points = all.entry(limit.key.clone()).or_default();
-        if should_add(points, snap.updated_at, limit.used_pct) {
-            points.push((snap.updated_at, limit.used_pct));
+        if should_add(points, limit.captured_at, limit.used_pct) {
+            points.push((limit.captured_at, limit.used_pct));
             changed = true;
         }
-        let cutoff = snap.updated_at - KEEP_SECS;
+        let cutoff = limit.captured_at - KEEP_SECS;
         points.retain(|(t, _)| *t >= cutoff);
         if points.len() > MAX_POINTS {
             let extra = points.len() - MAX_POINTS;

@@ -127,15 +127,42 @@ function createRow(key) {
   return row;
 }
 
+function capitalise(word) {
+  return word ? word[0].toUpperCase() + word.slice(1) : "";
+}
+
+// Heading over the ChatGPT limits: the plan and how old Codex's reading is.
+function createProviderHead() {
+  const head = el("div", "provider-head");
+  head.append(el("span", "provider-name"), el("span", "hint"));
+  return head;
+}
+
+function renderProviderHead(head, info, now) {
+  if (!head || !info) return;
+  head.querySelector(".provider-name").textContent = info.plan ? `ChatGPT ${capitalise(info.plan)}` : "ChatGPT";
+  const age = now - info.updated_at;
+  head.querySelector(".hint").textContent = `from Codex, ${age < 60 ? "just now" : formatDuration(age) + " ago"}`;
+  head.title = "Read from Codex's local logs. Updates each time you use Codex.";
+}
+
 // Rebuild rows only when the set of limits changes, so value changes animate.
-function renderOthers(limits, now) {
+// `before` is the provider of the limit shown above these (the headline).
+function renderOthers(limits, now, before) {
   const host = $("others");
-  const wanted = limits.map((l) => l.key).join("|");
+  const wanted = (before || "") + ":" + limits.map((l) => l.key).join("|");
   if (host.dataset.keys !== wanted) {
-    host.replaceChildren(...limits.map((l) => createRow(l.key)));
+    const nodes = [];
+    limits.forEach((l, i) => {
+      const prev = i === 0 ? before : limits[i - 1].provider;
+      if (l.provider === "chatgpt" && prev !== "chatgpt") nodes.push(createProviderHead());
+      nodes.push(createRow(l.key));
+    });
+    host.replaceChildren(...nodes);
     host.dataset.keys = wanted;
   }
-  [...host.children].forEach((row, i) => {
+  renderProviderHead(host.querySelector(".provider-head"), snapshot && snapshot.chatgpt, now);
+  [...host.querySelectorAll(".row-limit")].forEach((row, i) => {
     const limit = limits[i];
     row.className = "row-limit " + levelOf(limit.used_pct);
     row.querySelector(".row-label").textContent = limit.label;
@@ -165,6 +192,7 @@ function renderNow() {
   const now = Date.now() / 1000;
   const limits = (s && s.limits) || [];
   const empty = limits.length === 0;
+  $("title").textContent = s && s.chatgpt ? "Claude & ChatGPT usage" : "Claude usage";
 
   $("setup").hidden = !(s && s.hook_installed === false);
 
@@ -198,14 +226,16 @@ function renderNow() {
   $("verdict").className = "verdict" + (verdict.hot ? " hot" : "");
 
   renderTrend(s.history, now);
-  renderOthers(limits.slice(1), now);
+  renderOthers(limits.slice(1), now, hero.provider);
 
   message.hidden = !s.error;
   message.textContent = s.error || "";
 
-  const seconds = now - s.updated_at;
+  // The header tracks Claude's feed; with only ChatGPT figures, track those.
+  const chatgptOnly = hero.provider === "chatgpt" && s.chatgpt;
+  const seconds = now - (chatgptOnly ? s.chatgpt.updated_at : s.updated_at);
   $("age").textContent = seconds < 60 ? "just now" : `${formatDuration(seconds)} ago`;
-  $("status").className = "status " + (s.stale ? "stale" : "live");
+  $("status").className = "status " + ((chatgptOnly ? s.chatgpt.stale : s.stale) ? "stale" : "live");
 }
 
 // ---- Week ----
@@ -271,22 +301,29 @@ async function renderWeek() {
     const hourLabel = new Date(2000, 0, 1, best.hour).toLocaleTimeString([], { hour: "numeric" });
     facts.push(fact("Busiest hour", `${DAY_NAMES[day.getDay()]} around ${hourLabel}`));
   }
-  const weekly = data.weekly;
-  if (weekly) {
-    facts.push(fact("7-day limit", `${Math.round(weekly.used_pct)}%, ${resetText(weekly, data.now)}`));
-    const left = weekly.resets_at ? weekly.resets_at - data.now : 0;
-    const f = weekly.forecast;
-    if (f && f.hits_before_reset && f.secs_to_limit !== null && weekly.used_pct < 100) {
-      facts.push(fact("At your recent pace", `runs out ${formatWhen(data.now + f.secs_to_limit)}`, true));
-    } else if (f && !f.idle) {
-      facts.push(fact("At your recent pace", `about ${Math.round(f.projected_pct)}% at reset`));
-    }
-    if (left > 3600 && weekly.used_pct < 100) {
-      const perDay = (100 - weekly.used_pct) / (left / 86400);
-      facts.push(fact("Budget to last the week", `${perDay >= 100 ? "no limit" : Math.round(perDay) + "% a day"}`));
-    }
+  weeklyFacts(facts, data.weekly, "7-day limit", data.now);
+  if (data.chatgpt_weekly) {
+    if (facts.length) facts.push(el("div", "subhead", "ChatGPT"));
+    weeklyFacts(facts, data.chatgpt_weekly, "ChatGPT 7-day limit", data.now);
   }
   $("week-facts").replaceChildren(...facts);
+}
+
+// Where a weekly limit stands, where it is heading, and a daily budget.
+function weeklyFacts(facts, weekly, name, now) {
+  if (!weekly) return;
+  facts.push(fact(name, `${Math.round(weekly.used_pct)}%, ${resetText(weekly, now)}`));
+  const left = weekly.resets_at ? weekly.resets_at - now : 0;
+  const f = weekly.forecast;
+  if (f && f.hits_before_reset && f.secs_to_limit !== null && weekly.used_pct < 100) {
+    facts.push(fact("At your recent pace", `runs out ${formatWhen(now + f.secs_to_limit)}`, true));
+  } else if (f && !f.idle) {
+    facts.push(fact("At your recent pace", `about ${Math.round(f.projected_pct)}% at reset`));
+  }
+  if (left > 3600 && weekly.used_pct < 100) {
+    const perDay = (100 - weekly.used_pct) / (left / 86400);
+    facts.push(fact("Budget to last the week", `${perDay >= 100 ? "no limit" : Math.round(perDay) + "% a day"}`));
+  }
 }
 
 // ---- Sessions ----
@@ -347,6 +384,8 @@ function fillSettings(values) {
     if (input.type === "checkbox") input.checked = !!value;
     else if (document.activeElement !== input) input.value = value;
   });
+  $("chatgpt-status").textContent = values.chatgpt_status || "";
+  $("chatgpt-status").hidden = !values.chatgpt_status;
 }
 
 function readSettings() {

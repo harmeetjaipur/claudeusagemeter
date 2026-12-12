@@ -78,10 +78,15 @@ pub fn judge_with(snap: &Snapshot, threshold: f64, now: i64, soon_only: bool) ->
         let age = format_duration((now - snap.updated_at).max(0));
         return (Verdict::Unknown, format!("Usage data is {age} old; cannot judge."));
     }
-    let over: Vec<&Limit> = snap.limits.iter().filter(|l| l.used_pct >= threshold).collect();
-    let pacing: Vec<&Limit> = snap
-        .limits
+    // ChatGPT readings arrive separately; an old one says nothing about now.
+    let limits: Vec<&Limit> = snap.limits.iter().filter(|l| !l.stale).collect();
+    if limits.is_empty() {
+        return (Verdict::Unknown, "No recent usage data.".into());
+    }
+    let over: Vec<&Limit> = limits.iter().copied().filter(|l| l.used_pct >= threshold).collect();
+    let pacing: Vec<&Limit> = limits
         .iter()
+        .copied()
         .filter(|l| {
             l.used_pct < threshold
                 && l.forecast.as_ref().is_some_and(|f| {
@@ -99,14 +104,15 @@ pub fn judge_with(snap: &Snapshot, threshold: f64, now: i64, soon_only: bool) ->
     } else if !pacing.is_empty() {
         (Verdict::OnPace, pacing)
     } else {
-        (Verdict::Ok, snap.limits.iter().take(2).collect())
+        (Verdict::Ok, limits.iter().copied().take(2).collect())
     };
     let summary = shown.iter().map(|l| describe(l, now)).collect::<Vec<_>>().join("; ");
     (verdict, summary)
 }
 
 /// `--check [percent]`: print a one-line summary and exit 0 (fine), 1 (on pace
-/// to run out), 2 (at or over the threshold) or 3 (no fresh data).
+/// to run out), 2 (at or over the threshold) or 3 (no fresh data). ChatGPT
+/// limits count too when they are switched on.
 pub fn check(arg: Option<String>) -> i32 {
     let snap = snapshot();
     let threshold = arg.and_then(|a| a.trim_end_matches('%').parse::<f64>().ok()).unwrap_or(snap.thresholds.crit);
@@ -118,7 +124,9 @@ pub fn check(arg: Option<String>) -> i32 {
 /// `--prompt-hook`: run by Claude Code before each prompt. Prints a short note
 /// only when a limit is close, so Claude can plan around it; otherwise silent.
 pub fn prompt_hook() -> i32 {
-    let snap = snapshot();
+    let mut snap = snapshot();
+    // Claude only needs to plan around its own limits.
+    snap.limits.retain(|l| l.provider != "chatgpt");
     let (verdict, summary) = judge_with(&snap, snap.thresholds.warn, usage::now(), true);
     if matches!(verdict, Verdict::Over | Verdict::OnPace) {
         println!(
@@ -149,6 +157,7 @@ mod tests {
                 projected_pct: 80.0,
                 idle: false,
             }),
+            ..Default::default()
         }
     }
 
@@ -181,5 +190,15 @@ mod tests {
         let mut old = snap(vec![limit("five_hour", "5-hour", 93.0, true)]);
         old.stale = true;
         assert_eq!(judge(&old, 90.0, now).0, Verdict::Unknown);
+
+        // An old ChatGPT reading is left out; a fresh one counts.
+        let mut gpt = limit("chatgpt_seven_day", "ChatGPT 7-day", 95.0, false);
+        gpt.provider = "chatgpt";
+        gpt.stale = true;
+        let mixed = snap(vec![limit("five_hour", "5-hour", 40.0, false), gpt.clone()]);
+        assert_eq!(judge(&mixed, 90.0, now).0, Verdict::Ok);
+        gpt.stale = false;
+        let mixed = snap(vec![limit("five_hour", "5-hour", 40.0, false), gpt]);
+        assert_eq!(judge(&mixed, 90.0, now).0, Verdict::Over);
     }
 }

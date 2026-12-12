@@ -3,6 +3,7 @@
 
 mod alerts;
 mod app;
+mod chatgpt;
 mod cli;
 mod forecast;
 mod history;

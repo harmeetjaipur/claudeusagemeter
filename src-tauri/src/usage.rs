@@ -105,6 +105,8 @@ pub struct Settings {
     pub icon_limit: String,
     /// Optional custom status line text, with placeholders such as `{five_hour}`.
     pub status_line: Option<String>,
+    /// Also show ChatGPT plan limits, read from the Codex CLI's local logs.
+    pub chatgpt: bool,
 }
 
 impl Default for Settings {
@@ -122,6 +124,7 @@ impl Default for Settings {
             session_details: false,
             icon_limit: "five_hour".into(),
             status_line: None,
+            chatgpt: true,
         }
     }
 }
@@ -140,10 +143,17 @@ impl Settings {
     }
 }
 
-#[derive(Serialize, Clone, PartialEq, Debug)]
+#[derive(Serialize, Clone, PartialEq, Debug, Default)]
 pub struct Limit {
-    /// Claude Code's name for the window, for example `five_hour`.
+    /// Claude Code's name for the window, for example `five_hour`. ChatGPT
+    /// windows are prefixed, for example `chatgpt_seven_day`.
     pub key: String,
+    /// Whose limit this is: "claude" or "chatgpt".
+    pub provider: &'static str,
+    /// When this reading was taken (Unix seconds).
+    pub captured_at: i64,
+    /// The reading is too old to say much about now.
+    pub stale: bool,
     /// Display name, for example "5-hour" or "Opus 7-day".
     pub label: String,
     /// Very short name for the mini window, for example "5h".
@@ -168,12 +178,25 @@ fn window_secs(key: &str) -> Option<i64> {
     }
 }
 
+/// Where the ChatGPT figures came from, for the popup's ChatGPT group.
+#[derive(Serialize, Clone, PartialEq, Debug, Default)]
+pub struct ChatGptInfo {
+    /// The ChatGPT plan Codex reported, for example "plus".
+    pub plan: Option<String>,
+    pub updated_at: i64,
+    pub stale: bool,
+}
+
 #[derive(Serialize, Clone, PartialEq, Debug, Default)]
 pub struct Snapshot {
     pub source: &'static str,
+    /// When Claude Code last reported usage.
     pub updated_at: i64,
-    /// Every limit Claude Code reported: 5-hour first, then 7-day, then any others.
+    /// Every limit Claude Code reported (5-hour first, then 7-day, then any
+    /// others), followed by any ChatGPT limits.
     pub limits: Vec<Limit>,
+    /// Present when ChatGPT usage is switched on and Codex has reported it.
+    pub chatgpt: Option<ChatGptInfo>,
     /// Past readings `(time, percent)` of the first limit over the last 24 hours.
     pub history: Vec<(i64, f64)>,
     pub stale: bool,
@@ -268,12 +291,13 @@ fn parse_limits(rate_limits: &Value, now: i64) -> Vec<Limit> {
             };
             Some(Limit {
                 key: key.clone(),
+                provider: "claude",
                 label,
                 short,
                 used_pct,
                 resets_at,
                 window_secs: window_secs(key),
-                forecast: None,
+                ..Default::default()
             })
         })
         .collect();
@@ -281,9 +305,28 @@ fn parse_limits(rate_limits: &Value, now: i64) -> Vec<Limit> {
     limits
 }
 
-/// Build a snapshot from the file the statusline hook writes.
+/// Whether a reading taken at `captured_at` is too old to say much about now.
+pub fn is_stale(captured_at: i64, now: i64) -> bool {
+    now - captured_at > STALE_AFTER_SECS
+}
+
+/// Build a snapshot from the file the statusline hook writes, plus the
+/// ChatGPT limits from Codex's logs when that is switched on.
 pub fn load_snapshot() -> Snapshot {
-    let thresholds = Settings::load().thresholds;
+    let settings = Settings::load();
+    let now = now();
+    let mut snap = load_claude(settings.thresholds, now);
+    if settings.chatgpt {
+        if let Some(reading) = crate::chatgpt::latest(now) {
+            let stale = is_stale(reading.captured_at, now);
+            snap.limits.extend(reading.limits.into_iter().map(|l| Limit { stale, ..l }));
+            snap.chatgpt = Some(ChatGptInfo { plan: reading.plan, updated_at: reading.captured_at, stale });
+        }
+    }
+    snap
+}
+
+fn load_claude(thresholds: Thresholds, now: i64) -> Snapshot {
     let mut snap = Snapshot { source: "statusline", thresholds, ..Default::default() };
 
     let Some(path) = usage_file() else {
@@ -298,12 +341,15 @@ pub fn load_snapshot() -> Snapshot {
         return snap;
     };
 
-    let now = now();
     snap.updated_at = doc.get("captured_at").and_then(Value::as_i64).unwrap_or(0);
+    snap.stale = is_stale(snap.updated_at, now);
     if let Some(rl) = doc.get("rate_limits") {
         snap.limits = parse_limits(rl, now);
     }
-    snap.stale = now - snap.updated_at > STALE_AFTER_SECS;
+    for limit in &mut snap.limits {
+        limit.captured_at = snap.updated_at;
+        limit.stale = snap.stale;
+    }
     snap
 }
 

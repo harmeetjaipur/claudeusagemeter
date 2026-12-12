@@ -10,7 +10,7 @@
   <main id="root">
     <!-- The header is the handle for dragging the window. -->
     <header data-tauri-drag-region title="Drag to move">
-      <span class="title" data-tauri-drag-region>Claude usage</span>
+      <span class="title" id="title" data-tauri-drag-region>Claude usage</span>
       <span id="status" class="status" data-tauri-drag-region><i class="dot" data-tauri-drag-region></i><span id="age" data-tauri-drag-region></span></span>
     </header>
 
@@ -110,6 +110,10 @@
       <div class="row stacked"><span>Status line text<small>Blank for the default. Example: {five_hour}% · resets in {five_hour_reset}</small></span>
         <input type="text" maxlength="120" data-key="status_line" placeholder="{five_hour}% | {seven_day}%">
       </div>
+
+      <div class="group">ChatGPT</div>
+      <label class="row"><span>Show ChatGPT usage<small>Plan limits from Codex's logs on this computer</small></span><input type="checkbox" data-key="chatgpt"></label>
+      <p class="note" id="chatgpt-status" hidden></p>
       <p class="note error" id="settings-error" hidden></p>
     </div>
   </main>

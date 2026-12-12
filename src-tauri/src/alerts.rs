@@ -140,11 +140,12 @@ pub fn evaluate(
 ) -> Vec<Notice> {
     let mut out = Vec::new();
     // Old data says nothing about now; stay quiet rather than alarm late.
-    if !snap.stale {
-        for limit in &snap.limits {
-            let entry = state.limits.entry(limit.key.clone()).or_default();
-            limit_notices(limit, entry, settings, now, &mut out);
-        }
+    // Claude and ChatGPT readings arrive separately, so each limit is judged
+    // by its own age.
+    let quiet = |l: &Limit| l.stale || (snap.stale && l.provider != "chatgpt");
+    for limit in snap.limits.iter().filter(|l| !quiet(l)) {
+        let entry = state.limits.entry(limit.key.clone()).or_default();
+        limit_notices(limit, entry, settings, now, &mut out);
     }
 
     for (id, session) in sessions {
@@ -179,7 +180,7 @@ mod tests {
             used_pct: used,
             resets_at: Some(resets_at),
             window_secs: Some(18000),
-            forecast: None,
+            ..Default::default()
         }
     }
 

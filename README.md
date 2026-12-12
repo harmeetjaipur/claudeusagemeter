@@ -57,10 +57,17 @@ Upgrading from version 0.1, when the app was called Usage Tray? Uninstall Usage 
 - **Week view**: which hours you used Claude over the last 7 days, where the weekly limit is heading, and a daily budget to make it last.
 - **Sessions view** (off until you turn it on): how full each live session's context is, and which projects and models used your limit.
 - **Tell Claude when a limit is close** (optional): adds a short note to your prompt near a limit so Claude can plan around it.
+- **ChatGPT usage** (if you use Codex): your ChatGPT plan's limits appear under their own heading, in the mini window, the Week view and notifications. See [ChatGPT usage](#chatgpt-usage).
 - **Settings**: start on login, thresholds, which notifications you get, your own status line text.
 - **For scripts**: `--json` and `--check` commands and plain JSON files. See [docs/DATA.md](docs/DATA.md).
 
 Numbers update whenever Claude Code gets a reply, so they are as fresh as your last Claude Code activity.
+
+## ChatGPT usage
+
+If you use [Codex](https://github.com/openai/codex) signed in with your ChatGPT account, the meter also shows your ChatGPT plan's limits (for example the Plus 7-day limit), the same figures Codex's `/status` shows. Nothing to set up: they appear after your next Codex reply. Turn them off under **Settings → ChatGPT**.
+
+Codex records these figures in its session logs after each reply, and the meter reads them from there, so they are as fresh as your last Codex activity. Chats in the ChatGPT app or website leave no record on your computer, so the meter cannot see them on their own; it shows only what your plan's Codex limits report. Codex used with an API key has no plan limits to show.
 
 ## Privacy
 
@@ -68,6 +75,7 @@ Numbers update whenever Claude Code gets a reply, so they are as fresh as your l
 - The app makes no network requests. No telemetry, no auto-updater.
 - It stores only your usage percentages and reset times, in `~/.claude-usage-meter/`.
 - If you turn on **Record session details**, it also stores each session's project folder name (not the path), model, context fullness and cost. Turning it off deletes them. It never reads your conversations.
+- For ChatGPT usage it opens the end of Codex's newest session logs in `~/.codex/sessions/` (or `$CODEX_HOME`). Those logs also hold your Codex conversations; the meter parses only the lines that carry usage figures. It keeps the percentages, reset times and plan name, and nothing else from those logs. It never opens Codex's sign-in file.
 - Setup changes one entry (`statusLine`) in `~/.claude/settings.json` and keeps a backup. An existing status line keeps working. **Remove status line setup** in the tray menu undoes it. **Tell Claude when a limit is close** adds one more entry (a `UserPromptSubmit` hook) and removes it when switched off.
 - **Start when I log in** adds the app to your system's startup list (the registry Run key on Windows, a LaunchAgent on macOS, an autostart file on Linux).
 

@@ -122,6 +122,10 @@ main.crit .verdict.hot { color: var(--crit); }
 .row-pct { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .row-limit .track { height: 4px; margin-top: 7px; }
 .row-limit .track .pace { top: -3px; height: 10px; }
+/* Heading over the ChatGPT limits on the Now tab. */
+.provider-head { display: flex; justify-content: space-between; align-items: baseline; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--faint); font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); }
+.provider-head:first-child { margin-top: 0; padding-top: 6px; border-top: 0; }
+.provider-head .hint { letter-spacing: 0; text-transform: none; }
 
 /* No data yet */
 main.empty .trend, main.empty .verdict, main.empty .track { display: none; }
@@ -196,6 +200,7 @@ main.empty .tabs { display: none; }
 .item-val { font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .item .track { height: 4px; margin-top: 6px; }
 .subhead { font-size: 11px; color: var(--muted); margin: 4px 0 8px; }
+.facts .subhead { margin: 12px 0 2px; }
 
 /* Settings */
 .group { margin: 16px 0 4px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); }

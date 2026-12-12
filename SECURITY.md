@@ -18,6 +18,7 @@ Claude Usage Meter is designed to make no network requests and never touch crede
 
 - ways the status line hook, the prompt hook or their installers could run something the user did not intend
 - anything recorded about sessions beyond what the README lists, or recorded while the setting is off
+- anything kept from Codex's session logs beyond the usage figures, or Codex's logs read while ChatGPT usage is off
 - ways another local program or a crafted file could make the app misbehave
 - problems in the release pipeline that could let a tampered installer be published
 

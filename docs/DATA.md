@@ -15,6 +15,10 @@ Everything Claude Usage Meter knows is in plain JSON files in `~/.claude-usage-m
 
 The limit names under `rate_limits` are whatever Claude Code reports, so new kinds of limit appear without an update.
 
+### ChatGPT limits
+
+With **Show ChatGPT usage** on (the default), the app also reads the newest `token_count` record from Codex's session logs (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, or under `$CODEX_HOME`). Those logs also hold your Codex conversations; only the lines carrying `rate_limits` are parsed, and only the percentages, reset times and plan name are kept, as readings in `history.json`, under keys starting `chatgpt_`: `chatgpt_five_hour`, `chatgpt_seven_day`, or `chatgpt_<minutes>m` for other window lengths. In `--json` output every limit has a `provider` (`claude` or `chatgpt`), its own `captured_at` and `stale` flag, and a top-level `chatgpt` object gives the plan and when Codex last reported.
+
 ## Commands
 
 Run the program with one of these instead of opening the window. Nothing here uses the network.
@@ -22,8 +26,8 @@ Run the program with one of these instead of opening the window. Nothing here us
 | Command | What it does |
 | --- | --- |
 | `--json` | Prints the current limits, forecasts and 24-hour history as JSON. |
-| `--check [percent]` | Prints a one-line summary. Exit code `0` fine, `1` on pace to run out before the reset, `2` at or over the threshold (default: your critical level), `3` no fresh data. |
-| `--prompt-hook` | What the **Tell Claude when a limit is close** setting runs. Prints a short note only when a limit is past your warning level or about to run out (within a tenth of its window: 30 minutes for the 5-hour limit). |
+| `--check [percent]` | Prints a one-line summary. Exit code `0` fine, `1` on pace to run out before the reset, `2` at or over the threshold (default: your critical level), `3` no fresh data from Claude Code. ChatGPT limits count too while they are switched on and reported in the last 10 minutes. |
+| `--prompt-hook` | What the **Tell Claude when a limit is close** setting runs. Considers Claude's limits only. Prints a short note only when a limit is past your warning level or about to run out (within a tenth of its window: 30 minutes for the 5-hour limit). |
 | `--hook` | What Claude Code's status line runs. Reads Claude Code's status JSON on standard input. |
 | `--install-hook`, `--uninstall-hook` | The same as **Connect to Claude Code** and **Remove status line setup**. |
 

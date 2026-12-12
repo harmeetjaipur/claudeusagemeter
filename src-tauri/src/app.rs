@@ -94,7 +94,7 @@ fn tray_view(snap: &Snapshot) -> (String, Level, String) {
         }
         None => ("--".to_string(), Level::Unknown),
     };
-    let mut tooltip = String::from("Claude usage");
+    let mut tooltip = String::from(if snap.chatgpt.is_some() { "Claude and ChatGPT usage" } else { "Claude usage" });
     if snap.limits.is_empty() {
         tooltip.push_str("\nNo data yet");
     }
@@ -117,7 +117,7 @@ const POPUP_WIDTH: f64 = 320.0;
 fn resize_windows(app: &AppHandle, limit_count: usize) {
     let shown = limit_count.max(2);
     if let Some(mini) = app.get_webview_window("mini") {
-        let width = (shown.min(5) * 85) as f64;
+        let width = (shown.min(5) * 90) as f64;
         let _ = mini.set_size(tauri::LogicalSize::new(width, 44.0));
         // The window grows to the right; pull it back if that pushed it off screen.
         if let (Ok(pos), Ok(Some(monitor))) = (mini.outer_position(), mini.current_monitor()) {
@@ -283,6 +283,10 @@ struct SettingsView {
     mini_visible: bool,
     autostart: bool,
     prompt_hook: bool,
+    chatgpt: bool,
+    /// What was found in Codex's logs; shown only, never saved.
+    #[serde(default)]
+    chatgpt_status: String,
 }
 
 fn settings_view(app: &AppHandle) -> SettingsView {
@@ -300,6 +304,8 @@ fn settings_view(app: &AppHandle) -> SettingsView {
         mini_visible: s.mini_visible,
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         prompt_hook: hook::prompt_hook_installed(),
+        chatgpt_status: if s.chatgpt { crate::chatgpt::status(usage::now()) } else { String::new() },
+        chatgpt: s.chatgpt,
     }
 }
 
@@ -323,6 +329,7 @@ fn save_settings(app: AppHandle, view: SettingsView) -> Result<SettingsView, Str
     s.notify_reset = view.notify_reset;
     s.notify_context = view.notify_context;
     s.session_details = view.session_details;
+    s.chatgpt = view.chatgpt;
     s.icon_limit = if view.icon_limit == "highest" { "highest".into() } else { "five_hour".into() };
     let template: String = view.status_line.chars().filter(|c| !c.is_control()).take(120).collect();
     s.status_line = Some(template.trim().to_string()).filter(|t| !t.is_empty());
@@ -357,11 +364,12 @@ fn dock_mini(app: AppHandle) {
     }
 }
 
-/// Data for the Week view: a week of 5-hour readings and the 7-day limit.
+/// Data for the Week view: a week of 5-hour readings and the 7-day limits.
 #[derive(Serialize)]
 struct WeekView {
     points: Vec<(i64, f64)>,
     weekly: Option<Limit>,
+    chatgpt_weekly: Option<Limit>,
     now: i64,
 }
 
@@ -369,9 +377,11 @@ struct WeekView {
 fn get_week(app: AppHandle) -> WeekView {
     let now = usage::now();
     let snap = current_snapshot(&app);
+    let find = |key: &str| snap.limits.iter().find(|l| l.key == key).cloned();
     WeekView {
         points: history::since("five_hour", now - 7 * 86400),
-        weekly: snap.limits.into_iter().find(|l| l.key == "seven_day"),
+        weekly: find("seven_day"),
+        chatgpt_weekly: find("chatgpt_seven_day"),
         now,
     }
 }
@@ -437,14 +447,15 @@ fn open_details(app: AppHandle) {
 fn spawn_poller(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last: Option<(Snapshot, String)> = None;
-        let mut last_recorded = 0;
+        let mut last_recorded = (0, 0);
         let mut alert_state = alerts::load_state();
         loop {
             let mut snap = current_snapshot(&app);
-            if snap.updated_at != last_recorded {
+            let captured = (snap.updated_at, snap.chatgpt.as_ref().map_or(0, |c| c.updated_at));
+            if captured != last_recorded {
                 // A new capture arrived: add it to the trend history once.
                 history::record(&snap);
-                last_recorded = snap.updated_at;
+                last_recorded = captured;
                 snap = current_snapshot(&app);
             }
             let tooltip = tray_view(&snap).2;
