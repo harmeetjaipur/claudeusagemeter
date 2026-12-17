@@ -3,6 +3,8 @@
 /src-tauri/icons/android/
 /src-tauri/icons/ios/
 node_modules/
+# Local shortcut to the newest installer
+/*.lnk
 .env*
 *.pem
 *.key

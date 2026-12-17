@@ -7,8 +7,9 @@
   <link rel="stylesheet" href="mini.css">
 </head>
 <body>
-  <!-- One cell per limit, built by mini.js. Cells ignore the pointer so the whole strip drags the window. -->
-  <div id="strip" data-tauri-drag-region title="Drag to move. Double-click for details."></div>
+  <!-- Cells are built by mini.js: limits, then this computer's readings. They
+       ignore the pointer so the whole strip drags the window. -->
+  <div id="strip" data-tauri-drag-region title="Drag to move. Double-click for details."><div id="limits"></div><div id="system"></div></div>
   <script src="mini.js"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@ use crate::history;
 use crate::hook;
 use crate::icon::{self, Level};
 use crate::sessions;
+use crate::system;
 use crate::usage::{self, Limit, Settings, Snapshot};
 use serde::{Deserialize, Serialize};
 use tauri_plugin_autostart::ManagerExt as _;
@@ -43,6 +44,8 @@ struct AppState {
     popup_size_pending: Mutex<Option<(f64, f64)>>,
     /// The tray menu's "Mini window" tick, so Settings can keep it in step.
     mini_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    /// Measures processor, memory and network use while those are switched on.
+    sampler: Mutex<system::Sampler>,
 }
 
 fn now_ms() -> i64 {
@@ -60,6 +63,11 @@ fn current_snapshot(app: &AppHandle) -> Snapshot {
         snap.error = app.state::<AppState>().notice.lock().unwrap().clone();
     }
     snap
+}
+
+/// This computer's readings, for whichever of them are switched on.
+fn system_readings(app: &AppHandle, settings: &Settings) -> Vec<system::Reading> {
+    app.state::<AppState>().sampler.lock().unwrap().read(settings)
 }
 
 fn tooltip_line(l: &Limit, now: i64) -> String {
@@ -112,12 +120,14 @@ fn tray_view(snap: &Snapshot) -> (String, Level, String) {
 const POPUP_WIDTH: f64 = 320.0;
 
 /// Widen the mini window for the number of limits being shown, so extra limits
-/// (for example a per-model weekly limit) get their own cell. The popup sizes
-/// itself through `fit_popup`.
+/// (for example a per-model weekly limit) get their own cell, as does each of
+/// this computer's readings. The popup sizes itself through `fit_popup`.
 fn resize_windows(app: &AppHandle, limit_count: usize) {
-    let shown = limit_count.max(2);
+    let s = Settings::load();
+    let system_count = [s.show_cpu, s.show_memory, s.show_network].into_iter().filter(|on| *on).count();
+    let shown = limit_count.clamp(2, 5) + system_count;
     if let Some(mini) = app.get_webview_window("mini") {
-        let width = (shown.min(5) * 90) as f64;
+        let width = (shown * 90) as f64;
         let _ = mini.set_size(tauri::LogicalSize::new(width, 44.0));
         // The window grows to the right; pull it back if that pushed it off screen.
         if let (Ok(pos), Ok(Some(monitor))) = (mini.outer_position(), mini.current_monitor()) {
@@ -157,9 +167,7 @@ fn reset_popup_size(app: &AppHandle) {
     let state = app.state::<AppState>();
     *state.popup_user_size.lock().unwrap() = None;
     *state.popup_size_pending.lock().unwrap() = None;
-    let mut settings = Settings::load();
-    settings.popup_size = None;
-    let _ = settings.save();
+    let _ = Settings::update(|s| s.popup_size = None);
     let _ = app.emit("refit", ());
 }
 
@@ -250,9 +258,7 @@ fn dock_mini_to_corner(window: &WebviewWindow) {
 }
 
 fn set_mini_visible(app: &AppHandle, visible: bool) {
-    let mut settings = Settings::load();
-    settings.mini_visible = visible;
-    let _ = settings.save();
+    let settings = Settings::update(|s| s.mini_visible = visible).unwrap_or_else(|_| Settings::load());
     if let Some(window) = app.get_webview_window("mini") {
         if visible {
             place_mini(&window, &settings);
@@ -287,6 +293,9 @@ struct SettingsView {
     /// What was found in Codex's logs; shown only, never saved.
     #[serde(default)]
     chatgpt_status: String,
+    show_cpu: bool,
+    show_memory: bool,
+    show_network: bool,
 }
 
 fn settings_view(app: &AppHandle) -> SettingsView {
@@ -306,6 +315,9 @@ fn settings_view(app: &AppHandle) -> SettingsView {
         prompt_hook: hook::prompt_hook_installed(),
         chatgpt_status: if s.chatgpt { crate::chatgpt::status(usage::now()) } else { String::new() },
         chatgpt: s.chatgpt,
+        show_cpu: s.show_cpu,
+        show_memory: s.show_memory,
+        show_network: s.show_network,
     }
 }
 
@@ -319,21 +331,25 @@ fn get_settings(app: AppHandle) -> SettingsView {
 #[tauri::command]
 fn save_settings(app: AppHandle, view: SettingsView) -> Result<SettingsView, String> {
     let before = settings_view(&app);
-    let mut s = Settings::load();
-
-    let crit = if view.crit.is_finite() { view.crit.clamp(2.0, 100.0) } else { s.thresholds.crit };
-    let warn = if view.warn.is_finite() { view.warn.clamp(1.0, crit - 1.0) } else { s.thresholds.warn };
-    s.thresholds = usage::Thresholds { warn, crit };
-    s.notify_thresholds = view.notify_thresholds;
-    s.notify_pace = view.notify_pace;
-    s.notify_reset = view.notify_reset;
-    s.notify_context = view.notify_context;
-    s.session_details = view.session_details;
-    s.chatgpt = view.chatgpt;
-    s.icon_limit = if view.icon_limit == "highest" { "highest".into() } else { "five_hour".into() };
-    let template: String = view.status_line.chars().filter(|c| !c.is_control()).take(120).collect();
-    s.status_line = Some(template.trim().to_string()).filter(|t| !t.is_empty());
-    s.save().map_err(|e| format!("Could not save settings: {e}"))?;
+    let s = Settings::update(|s| {
+        let crit = if view.crit.is_finite() { view.crit.clamp(2.0, 100.0) } else { s.thresholds.crit };
+        let warn = if view.warn.is_finite() { view.warn.clamp(1.0, crit - 1.0) } else { s.thresholds.warn };
+        s.thresholds = usage::Thresholds { warn, crit };
+        s.notify_thresholds = view.notify_thresholds;
+        s.notify_pace = view.notify_pace;
+        s.notify_reset = view.notify_reset;
+        s.notify_context = view.notify_context;
+        s.session_details = view.session_details;
+        s.chatgpt = view.chatgpt;
+        s.show_cpu = view.show_cpu;
+        s.show_memory = view.show_memory;
+        s.show_network = view.show_network;
+        s.icon_limit = if view.icon_limit == "highest" { "highest".into() } else { "five_hour".into() };
+        let template: String = view.status_line.chars().filter(|c| !c.is_control()).take(120).collect();
+        s.status_line = Some(template.trim().to_string()).filter(|t| !t.is_empty());
+    })
+    .map_err(|e| format!("Could not save settings: {e}"))?;
+    let _ = app.emit("system-updated", system_readings(&app, &s));
 
     // Turning session details off also removes what was recorded.
     if before.session_details && !view.session_details {
@@ -412,6 +428,11 @@ fn get_usage(app: AppHandle) -> Snapshot {
 }
 
 #[tauri::command]
+fn get_system(app: AppHandle) -> Vec<system::Reading> {
+    system_readings(&app, &Settings::load())
+}
+
+#[tauri::command]
 fn hide_popup(app: AppHandle) {
     app.state::<AppState>().popup_pinned.store(false, Ordering::Relaxed);
     if let Some(window) = app.get_webview_window("popup") {
@@ -448,6 +469,7 @@ fn spawn_poller(app: AppHandle) {
     std::thread::spawn(move || {
         let mut last: Option<(Snapshot, String)> = None;
         let mut last_recorded = (0, 0);
+        let mut had_readings = false;
         let mut alert_state = alerts::load_state();
         loop {
             let mut snap = current_snapshot(&app);
@@ -465,9 +487,19 @@ fn spawn_poller(app: AppHandle) {
                 last = Some((snap.clone(), tooltip));
             }
 
-            // Desktop notifications for anything newly worth knowing.
             let settings = Settings::load();
+            // These change constantly, so they travel apart from the limits
+            // and do not redraw the tray.
+            let readings = system_readings(&app, &settings);
+            // Send one empty list after the last is switched off, in case this
+            // loop read the settings just before they changed.
+            let any = !readings.is_empty();
+            if any || had_readings {
+                let _ = app.emit("system-updated", readings);
+            }
+            had_readings = any;
             let live_sessions = if settings.session_details { sessions::load().sessions } else { Default::default() };
+            // Desktop notifications for anything newly worth knowing.
             let before = alert_state.clone();
             let notices = alerts::evaluate(&snap, &live_sessions, &settings, &mut alert_state, usage::now());
             if alert_state != before {
@@ -479,17 +511,11 @@ fn spawn_poller(app: AppHandle) {
 
             let size = app.state::<AppState>().popup_size_pending.lock().unwrap().take();
             if let Some(size) = size {
-                let mut settings = Settings::load();
-                settings.popup_size = Some(size);
-                let _ = settings.save();
+                let _ = Settings::update(|s| s.popup_size = Some(size));
             }
             let pending = app.state::<AppState>().mini_pos_pending.lock().unwrap().take();
             if let Some(pos) = pending {
-                let mut settings = Settings::load();
-                if settings.mini_pos != Some(pos) {
-                    settings.mini_pos = Some(pos);
-                    let _ = settings.save();
-                }
+                let _ = Settings::update(|s| s.mini_pos = Some(pos));
             }
             std::thread::sleep(POLL_INTERVAL);
         }
@@ -606,6 +632,7 @@ pub fn run() {
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             get_usage,
+            get_system,
             hide_popup,
             open_details,
             setup_hook,

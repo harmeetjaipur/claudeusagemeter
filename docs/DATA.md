@@ -19,6 +19,10 @@ The limit names under `rate_limits` are whatever Claude Code reports, so new kin
 
 With **Show ChatGPT usage** on (the default), the app also reads the newest `token_count` record from Codex's session logs (`~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl`, or under `$CODEX_HOME`). Those logs also hold your Codex conversations; only the lines carrying `rate_limits` are parsed, and only the percentages, reset times and plan name are kept, as readings in `history.json`, under keys starting `chatgpt_`: `chatgpt_five_hour`, `chatgpt_seven_day`, or `chatgpt_<minutes>m` for other window lengths. In `--json` output every limit has a `provider` (`claude` or `chatgpt`), its own `captured_at` and `stale` flag, and a top-level `chatgpt` object gives the plan and when Codex last reported.
 
+### This computer's readings
+
+CPU, memory and internet use (off by default; `show_cpu`, `show_memory` and `show_network` in `settings.json`) are shown live only. They are not written to any file and are not part of `--json`.
+
 ## Commands
 
 Run the program with one of these instead of opening the window. Nothing here uses the network.

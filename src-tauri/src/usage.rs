@@ -107,6 +107,10 @@ pub struct Settings {
     pub status_line: Option<String>,
     /// Also show ChatGPT plan limits, read from the Codex CLI's local logs.
     pub chatgpt: bool,
+    /// Opt-in: show this computer's processor, memory and network use.
+    pub show_cpu: bool,
+    pub show_memory: bool,
+    pub show_network: bool,
 }
 
 impl Default for Settings {
@@ -125,21 +129,40 @@ impl Default for Settings {
             icon_limit: "five_hour".into(),
             status_line: None,
             chatgpt: true,
+            show_cpu: false,
+            show_memory: false,
+            show_network: false,
         }
     }
 }
 
 impl Settings {
     pub fn load() -> Self {
-        settings_file()
-            .and_then(|p| std::fs::read_to_string(p).ok())
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+        settings_file().map(|p| Self::load_from(&p)).unwrap_or_default()
     }
 
-    pub fn save(&self) -> std::io::Result<()> {
+    fn load_from(path: &std::path::Path) -> Self {
+        std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    /// Change the saved settings and return them as they now are. The only way
+    /// to save: the background loop and the windows both do it, and the lock
+    /// stops one from undoing the other's change.
+    pub fn update(change: impl FnOnce(&mut Self)) -> std::io::Result<Self> {
         let path = settings_file().ok_or_else(no_home)?;
-        write_atomic(&path, serde_json::to_string_pretty(self)?.as_bytes())
+        Self::update_at(&path, change)
+    }
+
+    fn update_at(path: &std::path::Path, change: impl FnOnce(&mut Self)) -> std::io::Result<Self> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let before = Self::load_from(path);
+        let mut settings = before.clone();
+        change(&mut settings);
+        if settings != before || !path.exists() {
+            write_atomic(path, serde_json::to_string_pretty(&settings)?.as_bytes())?;
+        }
+        Ok(settings)
     }
 }
 
@@ -357,6 +380,28 @@ fn load_claude(thresholds: Thresholds, now: i64) -> Snapshot {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn simultaneous_settings_changes_are_all_kept() {
+        let dir = std::env::temp_dir().join(format!("claude-usage-meter-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::thread::scope(|scope| {
+            // The background loop saving a window position...
+            scope.spawn(|| (0..300).for_each(|i| drop(Settings::update_at(&path, |s| s.mini_pos = Some((i, i))).unwrap())));
+            // ...while the Settings view flips a switch.
+            scope.spawn(|| {
+                for i in 0..300 {
+                    let on = i % 2 == 0;
+                    Settings::update_at(&path, |s| s.show_cpu = on).unwrap();
+                    assert_eq!(Settings::load_from(&path).show_cpu, on);
+                }
+            });
+        });
+        let end = Settings::load_from(&path);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!((end.mini_pos, end.show_cpu), (Some((299, 299)), false));
+    }
 
     #[test]
     fn parses_live_window() {

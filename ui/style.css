@@ -9,6 +9,7 @@
   --warn: #e08a0b;
   --crit: #e5484d;
   --idle: #a9acb5;
+  --system: #4a86e8;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -21,6 +22,7 @@
     --warn: #ffb648;
     --crit: #ff6166;
     --idle: #5a5d68;
+    --system: #6ea8ff;
   }
 }
 * { box-sizing: border-box; }
@@ -122,13 +124,17 @@ main.crit .verdict.hot { color: var(--crit); }
 .row-pct { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .row-limit .track { height: 4px; margin-top: 7px; }
 .row-limit .track .pace { top: -3px; height: 10px; }
-/* Heading over the ChatGPT limits on the Now tab. */
+/* This computer's readings have their own colour: a busy processor is normal,
+   not a limit running out. */
+.row-limit.system { --c: var(--system); }
+.row-limit.system .row-pct { white-space: pre; }
+/* Heading over the ChatGPT limits and this computer's readings on the Now tab. */
 .provider-head { display: flex; justify-content: space-between; align-items: baseline; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--faint); font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); }
 .provider-head:first-child { margin-top: 0; padding-top: 6px; border-top: 0; }
 .provider-head .hint { letter-spacing: 0; text-transform: none; }
 
 /* No data yet */
-main.empty .trend, main.empty .verdict, main.empty .track { display: none; }
+main.empty .trend, main.empty .verdict, main.empty .hero .track { display: none; }
 main.empty .big { color: var(--muted); }
 
 #message { margin: 14px 0 0; font-size: 12px; line-height: 1.45; color: var(--muted); }

@@ -7,6 +7,7 @@ const CHART_W = 300;
 const CHART_H = 44;
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 let snapshot = null;
+let system = []; // this computer's readings, for those switched on
 let view = "now";
 let lastHeight = 0;
 
@@ -169,6 +170,58 @@ function renderOthers(limits, now, before) {
     row.querySelector(".row-reset").textContent = resetText(limit, now);
     row.querySelector(".row-pct").textContent = `${Math.round(limit.used_pct)}%`;
     renderTrack(row.querySelector(".track"), limit, now);
+  });
+}
+
+// ---- This computer ----
+
+const SYSTEM_LABELS = { cpu: "CPU", memory: "Memory", network: "Internet" };
+
+function formatSpeed(bytesPerSec) {
+  const kb = bytesPerSec / 1000;
+  if (kb < 1000) return `${Math.round(kb)} KB/s`;
+  const mb = kb / 1000;
+  return `${mb < 100 ? mb.toFixed(1) : Math.round(mb)} MB/s`;
+}
+
+// What one reading shows: a percentage with a bar, or two speeds.
+function systemParts(r) {
+  if (r.key === "network") {
+    return { sub: "", value: r.speed ? `↓ ${formatSpeed(r.speed.down)}   ↑ ${formatSpeed(r.speed.up)}` : "--" };
+  }
+  if (r.key === "memory") {
+    if (r.total === null) return { sub: "", value: "--", pct: 0 };
+    const gb = (bytes) => (bytes / 2 ** 30).toFixed(1);
+    const pct = (r.used / r.total) * 100;
+    return { sub: `${gb(r.used)} of ${gb(r.total)} GB`, value: `${Math.round(pct)}%`, pct };
+  }
+  return { sub: "", value: r.pct === null ? "--" : `${Math.round(r.pct)}%`, pct: r.pct || 0 };
+}
+
+function createSystemRow(key) {
+  const row = createRow(key);
+  row.classList.add("system");
+  row.querySelector(".row-label").textContent = SYSTEM_LABELS[key];
+  if (key === "network") row.querySelector(".track").remove();
+  return row;
+}
+
+function renderSystem() {
+  const host = $("system");
+  const wanted = system.map((r) => r.key).join("|");
+  if ((host.dataset.keys || "") !== wanted) {
+    const head = el("div", "provider-head");
+    head.append(el("span", "provider-name", "This computer"));
+    host.replaceChildren(...(system.length ? [head, ...system.map((r) => createSystemRow(r.key))] : []));
+    host.dataset.keys = wanted;
+    fitWindow();
+  }
+  [...host.querySelectorAll(".row-limit")].forEach((row, i) => {
+    const parts = systemParts(system[i]);
+    row.querySelector(".row-reset").textContent = parts.sub;
+    row.querySelector(".row-pct").textContent = parts.value;
+    const fill = row.querySelector(".fill");
+    if (fill) fill.style.width = `${parts.pct}%`;
   });
 }
 
@@ -458,6 +511,10 @@ listen("usage-updated", (event) => {
   snapshot = event.payload;
   render();
 });
+listen("system-updated", (event) => {
+  system = event.payload;
+  renderSystem();
+});
 listen("refit", () => {
   lastHeight = 0;
   fitWindow();
@@ -484,3 +541,7 @@ $("setup").addEventListener("click", async (e) => {
   render();
 });
 refresh();
+invoke("get_system").then((readings) => {
+  system = readings;
+  renderSystem();
+});

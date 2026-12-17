@@ -10,6 +10,7 @@ mod history;
 mod hook;
 mod icon;
 mod sessions;
+mod system;
 mod usage;
 
 fn report(result: Result<String, String>) -> ! {

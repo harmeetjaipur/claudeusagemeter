@@ -55,6 +55,9 @@
 
       <p id="message" hidden></p>
       <button id="setup" class="primary" type="button" hidden>Connect to Claude Code</button>
+
+      <!-- This computer: opt-in readings, built by main.js. -->
+      <section class="others" id="system"></section>
     </div>
 
     <!-- Week: when you use Claude, and where the 7-day limit is heading. -->
@@ -114,6 +117,11 @@
       <div class="group">ChatGPT</div>
       <label class="row"><span>Show ChatGPT usage<small>Plan limits from Codex's logs on this computer</small></span><input type="checkbox" data-key="chatgpt"></label>
       <p class="note" id="chatgpt-status" hidden></p>
+
+      <div class="group">This computer</div>
+      <label class="row"><span>Show CPU usage</span><input type="checkbox" data-key="show_cpu"></label>
+      <label class="row"><span>Show memory usage</span><input type="checkbox" data-key="show_memory"></label>
+      <label class="row"><span>Show internet usage<small>Download and upload speed, including your local network</small></span><input type="checkbox" data-key="show_network"></label>
       <p class="note error" id="settings-error" hidden></p>
     </div>
   </main>

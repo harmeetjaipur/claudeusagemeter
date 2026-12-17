@@ -8,6 +8,7 @@
   --ok: #17b877;
   --warn: #f29a1f;
   --crit: #f0484e;
+  --system: #4a86e8;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -19,6 +20,7 @@
     --ok: #3ddc97;
     --warn: #ffb347;
     --crit: #ff5d62;
+    --system: #6ea8ff;
   }
 }
 * { box-sizing: border-box; }
@@ -38,12 +40,15 @@ html, body {
   align-items: stretch;
   padding: 8px 4px;
   cursor: default;
-  transition: opacity 0.3s ease;
 }
-#strip.stale { opacity: 0.55; }
+/* The cells lay out as if they sat directly in the strip. */
+#limits, #system { display: contents; }
+#limits .cell { transition: opacity 0.3s ease; }
+#limits.stale .cell { opacity: 0.55; }
 .cell {
   --c: var(--muted);
-  flex: 1;
+  flex: 1 1 0;
+  min-width: 0;
   display: grid;
   grid-template-columns: auto 1fr;
   align-items: baseline;
@@ -51,10 +56,12 @@ html, body {
   padding: 0 9px;
   pointer-events: none;
 }
-.cell + .cell { border-left: 1px solid var(--divider); }
+.cell + .cell, #system .cell { border-left: 1px solid var(--divider); }
 .cell.ok { --c: var(--ok); }
 .cell.warn { --c: var(--warn); }
 .cell.crit { --c: var(--crit); }
+.cell.system { --c: var(--system); }
+.speeds .down, .speeds .up { text-align: right; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .label {
   font-size: 9.5px;
   font-weight: 600;

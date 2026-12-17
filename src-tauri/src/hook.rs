@@ -382,9 +382,7 @@ pub fn install() -> Result<String, String> {
 
     let mut kept_existing = false;
     if let Some(cmd) = existing.filter(|c| !is_ours(c)) {
-        let mut settings = Settings::load();
-        settings.passthrough = Some(cmd);
-        settings.save().map_err(|e| format!("Could not save settings: {e}"))?;
+        Settings::update(|s| s.passthrough = Some(cmd)).map_err(|e| format!("Could not save settings: {e}"))?;
         kept_existing = true;
     }
 
@@ -416,8 +414,7 @@ pub fn uninstall() -> Result<String, String> {
         return Ok("Claude Code is not using the Claude Usage Meter status line; nothing changed.".into());
     }
 
-    let mut settings = Settings::load();
-    match settings.passthrough.take() {
+    match Settings::load().passthrough {
         Some(prev) => {
             if let Some(sl) = root.get_mut("statusLine").and_then(Value::as_object_mut) {
                 sl.insert("command".into(), json!(prev));
@@ -428,7 +425,7 @@ pub fn uninstall() -> Result<String, String> {
         }
     }
     write_claude_settings(&path, &doc)?;
-    settings.save().map_err(|e| format!("Could not save settings: {e}"))?;
+    Settings::update(|s| s.passthrough = None).map_err(|e| format!("Could not save settings: {e}"))?;
     Ok("Removed. Claude Code's status line is back to how it was.".into())
 }
 

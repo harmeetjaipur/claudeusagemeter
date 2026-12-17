@@ -1,4 +1,5 @@
-// Mini window: just the percentages, one cell per limit. No dependencies.
+// Mini window: one cell per limit, then one per reading about this computer.
+// No dependencies.
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
@@ -24,8 +25,7 @@ function createCell(key) {
   return cell;
 }
 
-function syncCells(items) {
-  const strip = document.getElementById("strip");
+function syncCells(strip, items, createCell) {
   const wanted = items.map((i) => i.key).join("|");
   if (strip.dataset.keys !== wanted) {
     strip.replaceChildren(...items.map((i) => createCell(i.key)));
@@ -50,15 +50,52 @@ function renderCell(cell, limit, thresholds) {
   fill.style.width = `${pct}%`;
 }
 
+// This computer's readings. Network speeds take two lines instead of a bar.
+function createSystemCell(key) {
+  if (key !== "network") {
+    const cell = createCell(key);
+    cell.classList.add("system");
+    cell.querySelector(".label").textContent = key === "cpu" ? "CPU" : "RAM";
+    return cell;
+  }
+  const cell = el("div", "cell system speeds");
+  cell.append(el("span", "label", "↓"), el("span", "down"), el("span", "label", "↑"), el("span", "up"));
+  return cell;
+}
+
+function formatSpeed(bytesPerSec) {
+  const kb = bytesPerSec / 1000;
+  if (kb < 1000) return `${Math.round(kb)} KB/s`;
+  const mb = kb / 1000;
+  return `${mb < 100 ? mb.toFixed(1) : Math.round(mb)} MB/s`;
+}
+
+function renderSystem(readings) {
+  syncCells(document.getElementById("system"), readings, createSystemCell).forEach((cell, i) => {
+    const r = readings[i];
+    if (r.key === "network") {
+      cell.querySelector(".down").textContent = r.speed ? formatSpeed(r.speed.down) : "--";
+      cell.querySelector(".up").textContent = r.speed ? formatSpeed(r.speed.up) : "--";
+      return;
+    }
+    const pct = r.key === "cpu" ? r.pct : r.total === null ? null : (r.used / r.total) * 100;
+    cell.querySelector(".pct").textContent = pct === null ? "--" : `${Math.round(pct)}%`;
+    cell.querySelector(".fill").style.width = `${pct || 0}%`;
+  });
+}
+
 function render(s) {
   const thresholds = (s && s.thresholds) || { warn: 70, crit: 90 };
   const limits = ((s && s.limits) || []).slice(0, MAX_CELLS);
   const items = limits.length ? limits : PLACEHOLDERS;
-  syncCells(items).forEach((cell, i) => renderCell(cell, items[i], thresholds));
-  document.getElementById("strip").classList.toggle("stale", !!(s && s.stale));
+  const host = document.getElementById("limits");
+  syncCells(host, items, createCell).forEach((cell, i) => renderCell(cell, items[i], thresholds));
+  host.classList.toggle("stale", !!(s && s.stale));
 }
 
 listen("usage-updated", (event) => render(event.payload));
+listen("system-updated", (event) => renderSystem(event.payload));
 document.getElementById("strip").addEventListener("dblclick", () => invoke("open_details"));
 document.addEventListener("contextmenu", (e) => e.preventDefault());
 invoke("get_usage").then(render).catch(() => render(null));
+invoke("get_system").then(renderSystem);
