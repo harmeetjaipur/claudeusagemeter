@@ -21,7 +21,7 @@ With **Show ChatGPT usage** on (the default), the app also reads the newest `tok
 
 ### This computer's readings
 
-CPU, memory and internet use (off by default; `show_cpu`, `show_memory` and `show_network` in `settings.json`) are shown live only. They are not written to any file and are not part of `--json`.
+CPU, GPU, memory and internet use (off by default; `show_cpu`, `show_gpu`, `show_memory` and `show_network` in `settings.json`) are shown live only. They are not written to any file and are not part of `--json`.
 
 ## Commands
 

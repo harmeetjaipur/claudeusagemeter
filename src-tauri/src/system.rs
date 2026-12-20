@@ -1,22 +1,23 @@
-//! Opt-in readings about this computer: processor, memory and network use.
+//! Opt-in readings about this computer: processor, graphics, memory and network use.
 //! Nothing is measured while the matching setting is off, and nothing here is
 //! saved or sent anywhere.
 
-use crate::usage::Settings;
+use crate::{gpu, usage::Settings};
 use serde::Serialize;
 use std::time::{Duration, Instant};
 use sysinfo::{MemoryRefreshKind, Networks, System};
 
-/// Processor use and speeds are averages since the previous sample, so samples
+/// Processor and graphics use and speeds are averages since the previous sample, so samples
 /// taken too close together would be noise.
 const MIN_INTERVAL: Duration = Duration::from_millis(900);
 
 /// One switched-on reading, in display order. The values are `None` until
-/// there is something to show: processor use and speeds need two samples.
+/// there is something to show: all but memory need two samples.
 #[derive(Serialize, Clone, PartialEq, Debug)]
 #[serde(tag = "key", rename_all = "lowercase")]
 pub enum Reading {
     Cpu { pct: Option<f64> },
+    Gpu { pct: Option<f64> },
     Memory { used: Option<u64>, total: Option<u64> },
     Network { speed: Option<Speed> },
 }
@@ -38,6 +39,7 @@ struct Probe<S, V> {
 #[derive(Default)]
 pub struct Sampler {
     cpu: Option<Probe<System, f64>>,
+    gpu: Option<Probe<gpu::Source, f64>>,
     network: Option<Probe<Networks, Speed>>,
 }
 
@@ -63,6 +65,19 @@ impl Sampler {
             readings.push(Reading::Cpu { pct: self.cpu.as_ref().and_then(|p| p.value) });
         } else {
             self.cpu = None;
+        }
+
+        if settings.show_gpu && gpu::available() {
+            if self.gpu.is_none() {
+                self.gpu = gpu::Source::new().map(|source| Probe { source, sampled_at: Instant::now(), value: None });
+            }
+            if let Some(probe) = self.gpu.as_mut().filter(|p| p.sampled_at.elapsed() >= MIN_INTERVAL) {
+                probe.value = probe.source.read();
+                probe.sampled_at = Instant::now();
+            }
+            readings.push(Reading::Gpu { pct: self.gpu.as_ref().and_then(|p| p.value) });
+        } else {
+            self.gpu = None;
         }
 
         if settings.show_memory {
@@ -156,6 +171,37 @@ mod tests {
         assert!(matches!(readings[0], Reading::Cpu { pct: Some(p) } if (0.0..=100.0).contains(&p)));
         assert!(matches!(readings[1], Reading::Memory { used: Some(u), total: Some(t) } if u > 0 && u <= t));
         assert!(matches!(readings[2], Reading::Network { speed: Some(s) } if s.down >= 0.0 && s.up >= 0.0));
+    }
+
+    #[test]
+    fn gpu_sits_between_cpu_and_memory() {
+        if !gpu::available() {
+            return;
+        }
+        let mut sampler = Sampler::default();
+        let on = Settings { show_cpu: true, show_gpu: true, show_memory: true, ..Default::default() };
+        assert_eq!(sampler.read(&on)[1], Reading::Gpu { pct: None });
+        std::thread::sleep(MIN_INTERVAL);
+        let readings = sampler.read(&on);
+        assert!(matches!(readings[0], Reading::Cpu { .. }) && matches!(readings[2], Reading::Memory { .. }));
+        // A build machine may have no GPU to report on, but never a wrong figure.
+        assert!(matches!(readings[1], Reading::Gpu { pct } if pct.is_none_or(|p| (0.0..=100.0).contains(&p))));
+        sampler.read(&Settings::default());
+        assert!(sampler.gpu.is_none());
+    }
+
+    /// Compare with Task Manager: cargo test gpu_live -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn gpu_live() {
+        let mut source = gpu::Source::new().expect("GPU counters");
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_secs(1));
+            let start = Instant::now();
+            let pct = source.read();
+            println!("{pct:?} in {:?}", start.elapsed());
+            assert!(pct.is_some());
+        }
     }
 
     #[test]

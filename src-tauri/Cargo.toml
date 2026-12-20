@@ -16,6 +16,9 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sysinfo = { version = "0.40.5", default-features = false, features = ["system", "network"] }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_System_Performance"] }
+
 [profile.release]
 opt-level = "s"
 lto = true

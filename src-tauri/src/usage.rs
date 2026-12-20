@@ -107,8 +107,9 @@ pub struct Settings {
     pub status_line: Option<String>,
     /// Also show ChatGPT plan limits, read from the Codex CLI's local logs.
     pub chatgpt: bool,
-    /// Opt-in: show this computer's processor, memory and network use.
+    /// Opt-in: show this computer's processor, graphics, memory and network use.
     pub show_cpu: bool,
+    pub show_gpu: bool,
     pub show_memory: bool,
     pub show_network: bool,
 }
@@ -130,6 +131,7 @@ impl Default for Settings {
             status_line: None,
             chatgpt: true,
             show_cpu: false,
+            show_gpu: false,
             show_memory: false,
             show_network: false,
         }

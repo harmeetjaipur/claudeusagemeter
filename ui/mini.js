@@ -3,6 +3,7 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 
+const SYSTEM_LABELS = { cpu: "CPU", gpu: "GPU", memory: "RAM" };
 const MAX_CELLS = 5; // keep in step with the window width set in app.rs
 const PLACEHOLDERS = [
   { key: "five_hour", short: "5h" },
@@ -55,7 +56,7 @@ function createSystemCell(key) {
   if (key !== "network") {
     const cell = createCell(key);
     cell.classList.add("system");
-    cell.querySelector(".label").textContent = key === "cpu" ? "CPU" : "RAM";
+    cell.querySelector(".label").textContent = SYSTEM_LABELS[key];
     return cell;
   }
   const cell = el("div", "cell system speeds");
@@ -78,7 +79,7 @@ function renderSystem(readings) {
       cell.querySelector(".up").textContent = r.speed ? formatSpeed(r.speed.up) : "--";
       return;
     }
-    const pct = r.key === "cpu" ? r.pct : r.total === null ? null : (r.used / r.total) * 100;
+    const pct = r.key !== "memory" ? r.pct : r.total === null ? null : (r.used / r.total) * 100;
     cell.querySelector(".pct").textContent = pct === null ? "--" : `${Math.round(pct)}%`;
     cell.querySelector(".fill").style.width = `${pct || 0}%`;
   });

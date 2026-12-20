@@ -6,6 +6,7 @@ mod app;
 mod chatgpt;
 mod cli;
 mod forecast;
+mod gpu;
 mod history;
 mod hook;
 mod icon;

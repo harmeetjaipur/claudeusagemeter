@@ -173,7 +173,7 @@ main.empty .big { color: var(--muted); }
 }
 .tabs button:hover { color: var(--fg); }
 .tabs button.active { color: var(--fg); border-bottom-color: var(--fg); }
-.view[hidden] { display: none; }
+.view[hidden], .row[hidden] { display: none; }
 main.empty .tabs { display: none; }
 
 .section-head { display: flex; justify-content: space-between; align-items: baseline; margin: 14px 0 9px; font-size: 12.5px; font-weight: 600; }

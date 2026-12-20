@@ -175,7 +175,7 @@ function renderOthers(limits, now, before) {
 
 // ---- This computer ----
 
-const SYSTEM_LABELS = { cpu: "CPU", memory: "Memory", network: "Internet" };
+const SYSTEM_LABELS = { cpu: "CPU", gpu: "GPU", memory: "Memory", network: "Internet" };
 
 function formatSpeed(bytesPerSec) {
   const kb = bytesPerSec / 1000;
@@ -437,6 +437,7 @@ function fillSettings(values) {
     if (input.type === "checkbox") input.checked = !!value;
     else if (document.activeElement !== input) input.value = value;
   });
+  $("gpu-row").hidden = !values.gpu_available;
   $("chatgpt-status").textContent = values.chatgpt_status || "";
   $("chatgpt-status").hidden = !values.chatgpt_status;
 }

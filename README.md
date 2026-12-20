@@ -58,7 +58,7 @@ Upgrading from version 0.1, when the app was called Usage Tray? Uninstall Usage 
 - **Sessions view** (off until you turn it on): how full each live session's context is, and which projects and models used your limit.
 - **Tell Claude when a limit is close** (optional): adds a short note to your prompt near a limit so Claude can plan around it.
 - **ChatGPT usage** (if you use Codex): your ChatGPT plan's limits appear under their own heading, in the mini window, the Week view and notifications. See [ChatGPT usage](#chatgpt-usage).
-- **CPU, memory and internet use** (off until you turn them on): this computer's readings on the Now tab and in the mini window. Switch each one on under **Settings → This computer**. Internet use is the current download and upload speed of your busiest network adapter, so it includes traffic on your local network.
+- **CPU, GPU, memory and internet use** (off until you turn them on): this computer's readings on the Now tab and in the mini window. Switch each one on under **Settings → This computer**. GPU use is that of your busiest graphics processor, as in Task Manager; it is available on Windows, and on Linux with an AMD GPU. Internet use is the current download and upload speed of your busiest network adapter, so it includes traffic on your local network.
 - **Settings**: start on login, thresholds, which notifications you get, your own status line text.
 - **For scripts**: `--json` and `--check` commands and plain JSON files. See [docs/DATA.md](docs/DATA.md).
 
@@ -77,7 +77,7 @@ Codex records these figures in its session logs after each reply, and the meter 
 - It stores only your usage percentages and reset times, in `~/.claude-usage-meter/`.
 - If you turn on **Record session details**, it also stores each session's project folder name (not the path), model, context fullness and cost. Turning it off deletes them. It never reads your conversations.
 - For ChatGPT usage it opens the end of Codex's newest session logs in `~/.codex/sessions/` (or `$CODEX_HOME`). Those logs also hold your Codex conversations; the meter parses only the lines that carry usage figures. It keeps the percentages, reset times and plan name, and nothing else from those logs. It never opens Codex's sign-in file.
-- The CPU, memory and internet readings are the totals your system keeps. The meter does not look at individual programs, sites or connections, saves none of these readings, and takes none while the switches are off.
+- The CPU, GPU, memory and internet readings are totals for the whole computer. Windows lists GPU use per program, so the meter adds those figures up and keeps only one overall percentage; it does not look at which programs, sites or connections are behind any reading. It saves none of these readings, and takes none while the switches are off.
 - Setup changes one entry (`statusLine`) in `~/.claude/settings.json` and keeps a backup. An existing status line keeps working. **Remove status line setup** in the tray menu undoes it. **Tell Claude when a limit is close** adds one more entry (a `UserPromptSubmit` hook) and removes it when switched off.
 - **Start when I log in** adds the app to your system's startup list (the registry Run key on Windows, a LaunchAgent on macOS, an autostart file on Linux).
 

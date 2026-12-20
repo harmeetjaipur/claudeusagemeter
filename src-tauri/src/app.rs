@@ -44,7 +44,7 @@ struct AppState {
     popup_size_pending: Mutex<Option<(f64, f64)>>,
     /// The tray menu's "Mini window" tick, so Settings can keep it in step.
     mini_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
-    /// Measures processor, memory and network use while those are switched on.
+    /// Measures processor, graphics, memory and network use while those are switched on.
     sampler: Mutex<system::Sampler>,
 }
 
@@ -124,7 +124,7 @@ const POPUP_WIDTH: f64 = 320.0;
 /// this computer's readings. The popup sizes itself through `fit_popup`.
 fn resize_windows(app: &AppHandle, limit_count: usize) {
     let s = Settings::load();
-    let system_count = [s.show_cpu, s.show_memory, s.show_network].into_iter().filter(|on| *on).count();
+    let system_count = [s.show_cpu, s.show_gpu && crate::gpu::available(), s.show_memory, s.show_network].into_iter().filter(|on| *on).count();
     let shown = limit_count.clamp(2, 5) + system_count;
     if let Some(mini) = app.get_webview_window("mini") {
         let width = (shown * 90) as f64;
@@ -294,6 +294,10 @@ struct SettingsView {
     #[serde(default)]
     chatgpt_status: String,
     show_cpu: bool,
+    show_gpu: bool,
+    /// Whether this computer can report GPU use; never saved.
+    #[serde(default)]
+    gpu_available: bool,
     show_memory: bool,
     show_network: bool,
 }
@@ -316,6 +320,8 @@ fn settings_view(app: &AppHandle) -> SettingsView {
         chatgpt_status: if s.chatgpt { crate::chatgpt::status(usage::now()) } else { String::new() },
         chatgpt: s.chatgpt,
         show_cpu: s.show_cpu,
+        show_gpu: s.show_gpu,
+        gpu_available: crate::gpu::available(),
         show_memory: s.show_memory,
         show_network: s.show_network,
     }
@@ -342,6 +348,7 @@ fn save_settings(app: AppHandle, view: SettingsView) -> Result<SettingsView, Str
         s.session_details = view.session_details;
         s.chatgpt = view.chatgpt;
         s.show_cpu = view.show_cpu;
+        s.show_gpu = view.show_gpu;
         s.show_memory = view.show_memory;
         s.show_network = view.show_network;
         s.icon_limit = if view.icon_limit == "highest" { "highest".into() } else { "five_hour".into() };
